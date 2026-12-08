@@ -46,3 +46,28 @@ npm run build
 ```
 
 In `chrome://extensions`, enable **Developer mode**, select **Load unpacked**, and choose this repository's `dist` folder. If it is already installed from that folder, use **Reload** on its card and open the dashboard again. Real records and downloaded backups belong outside this public repository.
+
+## Apple Mail on macOS
+
+The email bridge works with a Gmail account in Apple Mail, including a regular personal inbox. It requires no Google Cloud project. The Mail rule script checks the configured account and installation time, then screens the subject and sender before it reads any message body. A personal inbox may contain hiring messages with generic subjects or unexpected senders that this filter skips. Chrome loads its local bridge and alarm capabilities when the extension loads. Selecting **Enable Apple Mail bridge** in the dashboard starts the local checks. Keep Mail and Chrome running for automatic processing on this Mac.
+
+### Set up the rule
+
+1. Add the Gmail account you use for job applications to Apple Mail. Gmail can be added through **Sign in with Google** in Apple Mail.
+2. Build the project, copy the installed extension ID from `chrome://extensions`, and run the installer from the repository. Use the exact address configured in Mail. The installer compiles the AppleScript and registers the native messaging host for this extension ID. It does not enable any Mail rule.
+
+   ```sh
+   npm run build
+   npm run install-mail-bridge -- <chrome-extension-id> <gmail-address>
+   ```
+3. In **Mail → Settings → Rules**, create a rule for that account only. Choose **Run AppleScript → Job Application Tracker**. If Mail offers to apply the rule to existing messages, choose **Don't Apply**.
+4. Open **Email review** in the extension and select **Enable Apple Mail bridge**. Test a newly received message addressed to the configured account before relying on real hiring mail. To fully pause intake, disable the rule in Mail as well as pausing Chrome import.
+
+### How email processing works
+
+- A short, private local queue holds the message long enough to classify it. Only message text for likely hiring messages and the two thread headers enter the queue. Chrome stores outcomes, message references, and review summaries. It does not store the full mail body or attachments. A queue file is removed after Chrome records or reviews its outcome. Unreadable queue files are kept separately in the local Application Support directory for inspection.
+- The tracker first looks for a supported posting link or a known email reply thread, then requires a confident and unique employer and job title match. An explicit receipt with one recognized posting link, including a direct LinkedIn posting link, can recover an application that the browser did not see. A receipt without a link can create an application after you enter the employer and job title in review. Unclear messages remain in **Email review** and can be linked or dismissed. Email-only records keep unknown resume, salary, and channel values unless supported.
+- Explicit interview invites, assessment requests, rejections, referral confirmations, and employee-reported referrals become events. If a scheduled interview's start time is unclear, the email remains in review. The receipt and page confirmation can both be retained as evidence for the same application. Repeated delivery of the same message is deduplicated.
+- Chrome queries the local bridge about every two minutes while open. The rule processes new messages only. Neither the host nor the extension uses a network API.
+
+See [Apple Mail rule scripting](https://support.apple.com/en-lamr/guide/mail/mlhlp1120/mac) and [Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).

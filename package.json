@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node scripts/build.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "install-mail-bridge": "node scripts/install-mail-bridge.ts"
   },
   "engines": { "node": ">=24" },
   "devDependencies": {

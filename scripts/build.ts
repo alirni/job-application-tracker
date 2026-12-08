@@ -12,3 +12,7 @@ await build({
   target: 'chrome120',
   format: 'iife',
 });
+await build({
+  entryPoints: ['mail/native.ts'], bundle: true, outfile: 'dist-mail/mail-host.mjs',
+  platform: 'node', target: 'node24', format: 'esm',
+});
