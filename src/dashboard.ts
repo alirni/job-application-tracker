@@ -19,6 +19,8 @@ const substantive = new Set([
 ]);
 const invitations = new Set(['Interview Invited', 'Interview Scheduled']);
 const referralOrder = ['Referral Requested', 'Referral Reported', 'Referral Confirmed'];
+export const channels = ['Employer Site', 'LinkedIn Easy Apply', 'Unknown'] as const;
+type ApplicationChannel = typeof channels[number];
 
 export function timeline(app: Application): TimelineItem[] {
   const result: TimelineItem[] = app.captureOrigin === 'Email' ? [] : [
@@ -49,6 +51,7 @@ export function submissionAt(app: Application): string | undefined {
 export interface ApplicationView {
   app: Application;
   provider: Provider;
+  channel: ApplicationChannel;
   employer: string;
   title: string;
   version: string;
@@ -79,6 +82,7 @@ export function applicationView(app: Application, settings: Settings): Applicati
   const permit = app.metadata?.permitSupport ?? 'Unknown';
   return {
     app, submitted, source, permit, provider: postingProvider(app.posting),
+    channel: app.channel ?? (app.captureOrigin === 'Email' ? 'Unknown' : 'Employer Site'),
     employer: app.capture.employer ?? app.posting.board,
     title: app.capture.title ?? 'Unknown position',
     version: resolveResumeVersion(app.capture, settings) ?? 'Unknown',
@@ -96,6 +100,7 @@ export function applicationView(app: Application, settings: Settings): Applicati
 export interface Filters {
   search?: string;
   provider?: string;
+  channel?: string;
   version?: string;
   country?: string;
   permit?: string;
@@ -109,7 +114,8 @@ function matches(row: ApplicationView, filters: Filters, fixedCohort: boolean): 
   const { employer, title, app, version, country, permit, source, referral, submitted } = row;
   const search = filters.search?.trim().toLocaleLowerCase();
   if (search && ![employer, title, app.posting.jobId, app.capture.location].some(value => value?.toLocaleLowerCase().includes(search))) return false;
-  if (filters.provider && row.provider !== filters.provider) return false;
+  if ((filters.provider && row.provider !== filters.provider)
+    || (filters.channel && row.channel !== filters.channel)) return false;
   if (!fixedCohort && ((filters.version && version !== filters.version) || (filters.permit && permit !== filters.permit))) return false;
   if ((filters.country && country !== filters.country) || (filters.source && source !== filters.source)
     || (filters.referral && referral !== filters.referral)) return false;

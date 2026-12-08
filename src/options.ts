@@ -1,4 +1,4 @@
-import { applicationView, dashboard, timeline } from './dashboard.ts';
+import { applicationView, channels, dashboard, timeline } from './dashboard.ts';
 import type { ApplicationView, Filters } from './dashboard.ts';
 import { BACKUP_LIMIT, exportCsv, makeBackup } from './backup.ts';
 import type { TrackerData } from './backup.ts';
@@ -72,7 +72,8 @@ function currentFilters(): Filters {
   const form = new FormData(filtersForm);
   const value = (name: string) => String(form.get(name) ?? '') || undefined;
   return {
-    provider: value('provider'), version: value('version'), country: value('country'), permit: value('permit'), source: value('source'),
+    provider: value('provider'), channel: value('channel'), version: value('version'), country: value('country'),
+    permit: value('permit'), source: value('source'),
     referral: value('referral'), from: dateBoundary(value('from') ?? '', false),
     through: dateBoundary(value('through') ?? '', true),
   };
@@ -142,7 +143,7 @@ function renderDetails(key: string, editing = false) {
   if (app.posting.url) postingLink.href = app.posting.url;
   else postingLink.removeAttribute('href');
   const facts: [string, string][] = [
-    ['Hiring platform', view.provider], ['Application channel', app.channel ?? (app.captureOrigin === 'Email' ? 'Unknown' : 'Employer Site')], ['Stage', view.stage], ['Submitted', view.submitted ? dateTime.format(new Date(view.submitted)) : '—'],
+    ['Hiring platform', view.provider], ['Application channel', view.channel], ['Stage', view.stage], ['Submitted', view.submitted ? dateTime.format(new Date(view.submitted)) : '—'],
     ['Location', app.capture.location ?? view.country], ['Resume', app.capture.resume?.filename
       ? `${app.capture.resume.filename} (${view.version})` : view.version],
     ['Requested salary', app.capture.salary?.raw ?? 'Unknown'],
@@ -398,6 +399,7 @@ function download(filename: string, text: string, media: string) {
 }
 
 options(formSelect(filtersForm, 'provider'), ['Greenhouse', 'Ashby', 'Lever', 'LinkedIn', 'Unknown'], 'All platforms');
+options(formSelect(filtersForm, 'channel'), channels, 'All channels');
 options(formSelect(filtersForm, 'permit'), supportValues, 'Any support');
 options(formSelect(filtersForm, 'source'), supportSources, 'All sources');
 options(formSelect(eventForm, 'type'), eventTypes);

@@ -20,7 +20,7 @@ Hiring events retain the occurrence date, recording date, source, and evidence. 
 
 ## Dashboard
 
-Filter by hiring platform, submission date, resume version, country, employer work permit support, evidence source, and referral status. Search results by employer, role, or job ID.
+Filter by hiring platform, application channel, submission date, resume version, country, employer work permit support, evidence source, and referral status. Search results by employer, role, or job ID.
 
 | Metric | Calculation |
 | --- | --- |
@@ -32,7 +32,7 @@ Filter by hiring platform, submission date, resume version, country, employer wo
 | Time to first reply | Median elapsed days from confirmed submission to the first substantive employer reply, with the number of timed applications. |
 | Recent confirmed | Applications submitted within the configurable recent window. The default is 14 days. |
 
-The **Resume 8.0 with documented work permit support** cohort requires either an explicit posting commitment or an applicable company policy plus an evidence reference or statement. It uses the selected platform, date, country, evidence source, and referral filters with the resume version and work permit support fixed.
+The **Resume 8.0 with documented work permit support** cohort requires either an explicit posting commitment or an applicable company policy plus an evidence reference or statement. It uses the selected platform, application channel, date, country, evidence source, and referral filters with the resume version and work permit support fixed.
 
 ## Build and install
 

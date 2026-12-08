@@ -186,7 +186,7 @@ export function exportCsv(data: TrackerData, kind: 'applications' | 'events'): s
     const { salary, resume } = app.capture;
     return [
       app.id, view.employer, view.title, view.country, app.capture.location, view.provider, app.posting.jobId,
-      app.posting.url, app.channel ?? (app.captureOrigin === 'Email' ? 'Unknown' : 'Employer Site'), view.submitted, view.version, resume?.filename, resume?.sha256, salary?.raw,
+      app.posting.url, view.channel, view.submitted, view.version, resume?.filename, resume?.sha256, salary?.raw,
       salary?.min, salary?.max, salary?.currency, salary?.period, salary?.basis, app.metadata?.needsWorkAuthorization,
       view.permit, view.source, app.metadata?.supportEvidence, app.capture.coverLetter, view.referral, view.stage,
     ];

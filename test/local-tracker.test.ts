@@ -108,6 +108,8 @@ test('exports both tables without treating captured text as a spreadsheet formul
 
 test('renders the local dashboard and opens the retained application history', async () => {
   const data = fixture();
+  Object.assign(data.state.applications['eu/example/3'], { captureOrigin: 'Email', channel: 'LinkedIn Easy Apply' });
+  Object.assign(data.state.applications['eu/example/4'], { captureOrigin: 'Email' });
   const output = await build({ entryPoints: ['src/options.ts'], bundle: true, write: false, format: 'iife' });
   const markup = await readFile('extension/options.html', 'utf8');
   const browser = new JSDOM(markup, {
@@ -133,6 +135,19 @@ test('renders the local dashboard and opens the retained application history', a
     document.querySelector<HTMLButtonElement>('.row-button')?.click();
     assert.ok((document.getElementById('details') as HTMLDialogElement).open);
     assert.match(document.getElementById('history')?.textContent ?? '', /Interview Invited.*Rejected/);
+
+    const channel = document.querySelector<HTMLSelectElement>('select[name="channel"]')!;
+    for (const [value, count, cohort] of [
+      ['LinkedIn Easy Apply', 1, '0 of 0 invited'],
+      ['Unknown', 1, '0 of 0 invited'],
+      ['Employer Site', 2, '1 of 1 invited'],
+      ['', 4, '1 of 1 invited'],
+    ] as const) {
+      channel.value = value;
+      channel.dispatchEvent(new browser.window.Event('input', { bubbles: true }));
+      assert.equal(document.querySelectorAll('#application-rows tr').length, count);
+      assert.equal(document.getElementById('cohort-invites')?.textContent, cohort);
+    }
   } finally {
     browser.window.close();
   }
