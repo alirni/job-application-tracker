@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
+import type { Application } from '../src/model.ts';
 
 const optionsUrl = 'chrome-extension://synthetic/options.html';
 const id = 'synthetic';
@@ -14,11 +15,14 @@ async function background(apiAvailable: boolean) {
   interface Reply {
     ok: boolean;
     error?: string;
+    accepted?: boolean;
+    applications?: Record<string, Application>;
     settings?: { mailEnabled?: boolean };
   }
   const hostCalls: string[] = [];
   const schedule = new Set<string>();
   let store: Record<string, unknown> = {};
+  const session: Record<string, unknown> = {};
   const chrome = {
     runtime: {
       id,
@@ -44,11 +48,18 @@ async function background(apiAvailable: boolean) {
         get: async () => structuredClone(store),
         set: async (value: Record<string, unknown>) => { store = structuredClone(value); },
       },
+      session: {
+        get: async (key: string) => ({ [key]: structuredClone(session[key]) }),
+        set: async (value: Record<string, unknown>) => { Object.assign(session, structuredClone(value)); },
+        remove: async (key: string) => { delete session[key]; },
+      },
     },
   };
   const bundle = await build({ entryPoints: ['src/background.ts'], bundle: true, write: false, format: 'iife' });
-  runInNewContext(bundle.outputFiles[0].text, { chrome });
-  const send = (message: object) => new Promise<Reply>(resolve => listener(message, { id, url: optionsUrl + '#email' }, resolve));
+  runInNewContext(bundle.outputFiles[0].text, { chrome, crypto, URL });
+  const send = (message: object, url = optionsUrl + '#email', tab = 1) => new Promise<Reply>(
+    resolve => listener(message, { id, url, tab: { id: tab }, frameId: 0 }, resolve),
+  );
   return { hostCalls, schedule, send };
 }
 
@@ -82,4 +93,23 @@ test('explains how to recover if the running Chrome context has no native API', 
   const status = await worker.send({ type: 'read' });
   assert.equal(status.settings?.mailEnabled, undefined);
   assert.equal(worker.schedule.size, 0);
+});
+
+test('carries a posting statement to its form in the same tab and never attaches it to another posting', async () => {
+  const worker = await background(false);
+  const listing = 'https://jobs.lever.co/example/cd39cc4e-056e-444c-8c17-9f97e34ddbce';
+  const other = 'https://jobs.lever.co/example/984d1e7c-a35e-4707-9ac0-47d946513bb9';
+  const support = { status: 'Yes', statement: 'Visa sponsorship is available for this role.' };
+  assert.equal((await worker.send({ type: 'posting-support', support }, listing)).accepted, true);
+  assert.equal(Object.keys((await worker.send({ type: 'read' })).applications ?? {}).length, 0);
+  assert.equal((await worker.send({ type: 'submit', capture: {} }, other + '/apply')).accepted, true);
+  assert.equal((await worker.send({ type: 'submit', capture: {} }, listing + '/apply', 2)).accepted, true);
+  const readPosting = async (url: string) => Object.values((await worker.send({ type: 'read' })).applications ?? {})
+    .find(app => app.posting.url === url)?.capture.postingSupport;
+  assert.equal(await readPosting(other), undefined);
+  assert.equal(await readPosting(listing), undefined);
+  assert.equal((await worker.send({ type: 'submit', capture: {} }, listing + '/apply')).accepted, true);
+  assert.deepEqual(await readPosting(listing), support);
+  assert.equal((await worker.send({ type: 'submit', capture: { postingSupport: null } }, listing + '/apply')).accepted, true);
+  assert.equal(await readPosting(listing), null);
 });

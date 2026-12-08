@@ -1,6 +1,7 @@
 import { applicationScope, captureApplication, clickedSubmission, isApplicationForm, isResumeInput, receiptText } from './forms.ts';
-import { applicationPage, providerAt, sha256, supportedUrl } from './model.ts';
+import { applicationPage, postingAt, providerAt, sha256, supportedUrl } from './model.ts';
 import type { CaptureMessage, Provider } from './model.ts';
+import { postingSupport } from './posting-support.ts';
 
 interface Selection {
   id: string;
@@ -48,7 +49,8 @@ function currentProvider(): Provider | undefined {
 
 function recordAttempt(form: HTMLElement, provider: Provider) {
   const url = supportedUrl(location.href);
-  if (!url || !applicationPage(url) || !isApplicationForm(form, provider)) return;
+  const posting = url && applicationPage(url);
+  if (!posting || !isApplicationForm(form, provider)) return;
   const files = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]'))
     .filter(isResumeInput)
     .flatMap(input => Array.from(input.files ?? []));
@@ -60,6 +62,7 @@ function recordAttempt(form: HTMLElement, provider: Provider) {
     filename: selection.filename,
     sha256: selection.hash,
   } : undefined, provider);
+  capture.postingSupport = postingSupport(document, posting);
   const attempt = send({ type: 'submit', capture, selectionId: selection?.id });
   if (selection && !selection.hash) {
     void Promise.all([attempt, selection.digest]).then(([accepted, digest]) => {
@@ -94,6 +97,7 @@ document.addEventListener('submit', event => {
 }, true);
 
 let lastReceipt = '';
+let lastSupport = '';
 let receiptInFlight = false;
 let scanTimer: ReturnType<typeof setTimeout> | undefined;
 function scanReceipt() {
@@ -111,9 +115,23 @@ function scanReceipt() {
   }).finally(() => { receiptInFlight = false; });
 }
 
+function scanPage() {
+  const url = supportedUrl(location.href);
+  const posting = url && postingAt(url);
+  if (posting && url.pathname.replace(/\/$/, '').toLowerCase() === new URL(posting.url).pathname.toLowerCase()) {
+    const support = postingSupport(document, posting);
+    const signature = JSON.stringify([posting.key, support]);
+    if (support !== undefined && signature !== lastSupport) {
+      lastSupport = signature;
+      void send({ type: 'posting-support', support });
+    }
+  }
+  scanReceipt();
+}
+
 const observer = new MutationObserver(() => {
-  scanTimer ??= setTimeout(scanReceipt, 120);
+  scanTimer ??= setTimeout(scanPage, 120);
 });
 observer.observe(document, { subtree: true, childList: true, characterData: true });
-document.addEventListener('DOMContentLoaded', scanReceipt, { once: true });
-window.addEventListener('pageshow', scanReceipt);
+document.addEventListener('DOMContentLoaded', scanPage, { once: true });
+window.addEventListener('pageshow', scanPage);

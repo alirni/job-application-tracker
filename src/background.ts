@@ -1,12 +1,19 @@
 import { BACKUP_LIMIT, mergeBackup, parseBackup } from './backup.ts';
 import type { TrackerData } from './backup.ts';
-import { supportedUrl } from './model.ts';
+import { applicationPage, postingAt, supportedUrl } from './model.ts';
 import { applyMail, cleanDelivery, emailOutcomeTypes, ingestMail, MAIL_ALARM, MAIL_BATCH, MAIL_HOST, mailState, recoverApplication } from './mail.ts';
 import type { MailDelivery } from './mail.ts';
-import type { CaptureMessage } from './model.ts';
-import { addEvent, applyCapture, cleanEvent, cleanMetadata, cleanText, emptyState } from './state.ts';
+import type { CaptureMessage, PostingSupport } from './model.ts';
+import { addEvent, applyCapture, cleanEvent, cleanMetadata, cleanPostingSupport, cleanText, emptyState } from './state.ts';
 
 const STORAGE_KEY = 'tracker';
+const POSTING_SUPPORT_MAX_AGE = 30 * 60 * 1000;
+const postingSessionKey = (tab: number) => `posting-support:${tab}`;
+interface SessionSupport {
+  key: string;
+  seenAt: number;
+  support: PostingSupport | null;
+}
 let storageJob: Promise<unknown> = Promise.resolve();
 
 function serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -31,6 +38,7 @@ function saveLocal(data: TrackerData) {
 chrome.action.onClicked.addListener(() => { void chrome.runtime.openOptionsPage(); });
 chrome.tabs.onRemoved.addListener(tabId => {
   void serial(async () => {
+    await chrome.storage.session.remove(postingSessionKey(tabId));
     const data = await readLocal();
     if (!data.state.pending[tabId]) return;
     delete data.state.pending[tabId];
@@ -250,8 +258,27 @@ chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sen
   if (!url || tab === undefined || sender.frameId !== 0) return false;
   const context = { url, tab, documentId: sender.documentId };
   void serial(async () => {
+    const now = Date.now();
+    const capture = message as CaptureMessage;
+    const sessionKey = postingSessionKey(tab);
+    if (capture.type === 'posting-support') {
+      const posting = postingAt(url);
+      const support = cleanPostingSupport(capture.support);
+      if (!posting || url.pathname.replace(/\/$/, '').toLowerCase() !== new URL(posting.url).pathname.toLowerCase()
+        || support === undefined) return false;
+      const cached: SessionSupport = { key: posting.key, seenAt: now, support };
+      await chrome.storage.session.set({ [sessionKey]: cached });
+      return true;
+    }
+    if (capture.type === 'submit' && capture.capture && capture.capture.postingSupport === undefined) {
+      const posting = applicationPage(url);
+      const cached = (await chrome.storage.session.get(sessionKey))[sessionKey] as SessionSupport | undefined;
+      if (cached && posting?.key === cached.key && now - cached.seenAt <= POSTING_SUPPORT_MAX_AGE) {
+        capture.capture.postingSupport = cached.support;
+      }
+    }
     const data = await readLocal();
-    const accepted = applyCapture(data.state, message as CaptureMessage, context, Date.now());
+    const accepted = applyCapture(data.state, capture, context, now);
     if (accepted) await saveLocal(data);
     return accepted;
   }).then(accepted => reply({ accepted }), () => reply({ accepted: false }));

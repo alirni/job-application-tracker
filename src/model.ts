@@ -88,6 +88,11 @@ export interface Salary {
   basis?: string;
 }
 
+export interface PostingSupport {
+  status: 'Yes' | 'No';
+  statement: string;
+}
+
 export interface Capture {
   employer?: string;
   title?: string;
@@ -96,11 +101,13 @@ export interface Capture {
   salary?: Salary;
   coverLetter?: 'Yes';
   needsWorkAuthorization?: 'Yes' | 'No';
+  postingSupport?: PostingSupport | null;
 }
 
 export type CaptureMessage =
   | { type: 'submit'; capture: Capture; selectionId?: string }
   | { type: 'resume-digest'; filename: string; selectionId: string; sha256: string }
+  | { type: 'posting-support'; support: PostingSupport | null }
   | { type: 'receipt'; evidence: string; referrer?: string };
 
 export interface Application {

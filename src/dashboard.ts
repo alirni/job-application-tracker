@@ -59,6 +59,8 @@ export interface ApplicationView {
   needsWorkAuthorization: 'Yes' | 'No' | 'Unknown';
   permit: string;
   source: string;
+  supportEvidence?: string;
+  supportEvidenceUrl?: string;
   referral: string;
   stage: string;
   submitted?: string;
@@ -79,10 +81,16 @@ export function applicationView(app: Application, settings: Settings): Applicati
   const postSubmission = submitted ? events.filter(event => event.occurredAt >= submitted) : [];
   const latest = postSubmission.filter(event => substantive.has(event.type)).at(-1);
   const referral = referralOrder.findLast(type => events.some(event => event.type === type));
-  const source = app.metadata?.supportSource ?? 'Unknown';
-  const permit = app.metadata?.permitSupport ?? 'Unknown';
+  const manual = app.metadata;
+  const hasManualSupport = manual?.permitSupport || manual?.supportEvidence
+    || (manual?.supportSource && manual.supportSource !== 'Unknown');
+  const captured = hasManualSupport ? undefined : app.capture.postingSupport;
+  const source = captured ? 'Job Posting' : manual?.supportSource ?? 'Unknown';
+  const permit = captured?.status ?? manual?.permitSupport ?? 'Unknown';
+  const supportEvidence = captured?.statement ?? manual?.supportEvidence;
   return {
     app, submitted, source, permit, provider: postingProvider(app.posting),
+    supportEvidence, supportEvidenceUrl: captured ? app.posting.url : undefined,
     channel: app.channel ?? (app.captureOrigin === 'Email' ? 'Unknown' : 'Employer Site'),
     employer: app.capture.employer ?? app.posting.board,
     title: app.capture.title ?? 'Unknown position',
@@ -92,7 +100,7 @@ export function applicationView(app: Application, settings: Settings): Applicati
     referral: referral ?? 'Unknown',
     stage: latest?.type ?? (submitted ? 'Submitted' : 'Pending Confirmation'),
     documentedPermit: permit === 'Yes' && (source === 'Job Posting' || source === 'Company Policy')
-      && Boolean(app.metadata?.supportEvidence),
+      && Boolean(supportEvidence),
     firstInvite: firstEvent(postSubmission, invitations),
     firstReply: firstEvent(postSubmission, substantive),
     firstReject: firstEvent(postSubmission, new Set(['Rejected'])),

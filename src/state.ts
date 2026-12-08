@@ -1,5 +1,5 @@
 import { applicationPage, eventTypes, matchesReceipt, MAX_RECEIPT_AGE, postingAt, receiptStatement, supportSources, supportValues } from './model.ts';
-import type { Application, Capture, CaptureMessage, Pending, ApplicationMetadata, HiringEvent } from './model.ts';
+import type { Application, Capture, CaptureMessage, Pending, ApplicationMetadata, HiringEvent, PostingSupport } from './model.ts';
 
 import type { MailState } from './mail.ts';
 
@@ -31,6 +31,14 @@ export function cleanText(value: unknown, max: number): string | undefined {
   return normalized ? normalized.slice(0, max) : undefined;
 }
 
+export function cleanPostingSupport(value: unknown): PostingSupport | null | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object') return;
+  const { status, statement } = value as PostingSupport;
+  const quote = cleanText(statement, 400);
+  if ((status === 'Yes' || status === 'No') && quote && quote === statement) return { status, statement: quote };
+}
+
 export function cleanCapture(input: unknown): Capture {
   if (!input || typeof input !== 'object') return {};
   const capture = input as Capture;
@@ -57,12 +65,13 @@ export function cleanCapture(input: unknown): Capture {
     coverLetter: capture.coverLetter === 'Yes' ? 'Yes' : undefined,
     needsWorkAuthorization: capture.needsWorkAuthorization === 'Yes' || capture.needsWorkAuthorization === 'No'
       ? capture.needsWorkAuthorization : undefined,
+    postingSupport: cleanPostingSupport(capture.postingSupport),
   };
 }
 
 export function applyCapture(
   state: TrackerState,
-  message: CaptureMessage,
+  message: Exclude<CaptureMessage, { type: 'posting-support' }>,
   context: CaptureContext,
   now: number,
   makeId: () => string = () => crypto.randomUUID(),

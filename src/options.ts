@@ -142,7 +142,7 @@ function renderDetails(key: string, editing = false) {
   postingLink.hidden = !app.posting.url;
   if (app.posting.url) postingLink.href = app.posting.url;
   else postingLink.removeAttribute('href');
-  const facts: [string, string][] = [
+  const facts: [string, string, string?][] = [
     ['Hiring platform', view.provider], ['Application channel', view.channel], ['Stage', view.stage], ['Submitted', view.submitted ? dateTime.format(new Date(view.submitted)) : '—'],
     ['Location', app.capture.location ?? view.country], ['Resume', app.capture.resume?.filename
       ? `${app.capture.resume.filename} (${view.version})` : view.version],
@@ -150,13 +150,22 @@ function renderDetails(key: string, editing = false) {
     ['Applicant needs work authorization', view.needsWorkAuthorization],
     ['Employer work permit support', view.permit], ['Support source', view.source], ['Referral status', view.referral],
   ];
-  if (app.metadata?.supportEvidence) facts.push(['Support evidence', app.metadata.supportEvidence]);
-  const pairs = facts.map(([label, value]) => {
+  if (view.supportEvidence) facts.push(['Support evidence', view.supportEvidence, view.supportEvidenceUrl]);
+  const pairs = facts.map(([label, value, url]) => {
     const term = document.createElement('dt');
     const detail = document.createElement('dd');
     const wrap = document.createElement('div');
     term.textContent = label;
-    detail.textContent = value;
+    if (url) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = value;
+      detail.append(link);
+    } else {
+      detail.textContent = value;
+    }
     wrap.append(term, detail);
     return wrap;
   });
@@ -194,8 +203,8 @@ function renderDetails(key: string, editing = false) {
   get('history').replaceChildren(...list);
   if (editing) {
     for (const [name, value] of Object.entries({
-      country: '', needsWorkAuthorization: '', permitSupport: 'Unknown',
-      supportSource: 'Unknown', supportEvidence: '', ...app.metadata,
+      country: '', needsWorkAuthorization: '', permitSupport: '',
+      supportSource: '', supportEvidence: '', ...app.metadata,
     })) {
       (metadataForm.elements.namedItem(name) as HTMLInputElement).value = value ?? '';
     }
@@ -405,8 +414,8 @@ options(formSelect(filtersForm, 'permit'), supportValues, 'Any support');
 options(formSelect(filtersForm, 'source'), supportSources, 'All sources');
 options(formSelect(eventForm, 'type'), eventTypes);
 options(formSelect(metadataForm, 'needsWorkAuthorization'), supportValues, 'Use captured answer');
-options(formSelect(metadataForm, 'permitSupport'), supportValues);
-options(formSelect(metadataForm, 'supportSource'), supportSources);
+options(formSelect(metadataForm, 'permitSupport'), supportValues, 'Use captured support');
+options(formSelect(metadataForm, 'supportSource'), supportSources, 'Use captured source');
 filtersForm.addEventListener('input', render);
 filtersForm.addEventListener('reset', () => queueMicrotask(render));
 const recentInput = get<HTMLInputElement>('recent-days');

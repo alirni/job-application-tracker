@@ -179,7 +179,7 @@ export function exportCsv(data: TrackerData, kind: 'applications' | 'events'): s
     'Application ID', 'Employer', 'Job Title', 'Country', 'Location', 'ATS', 'Employer Job ID',
     'Job URL', 'Application Channel', 'Submitted At', 'Resume Version', 'Resume Filename', 'Resume SHA-256',
     'Requested Salary', 'Salary Minimum', 'Salary Maximum', 'Currency', 'Pay Period', 'Gross or Net',
-    'Needs Work Authorization', 'Employer Work Permit Support', 'Support Source', 'Support Evidence',
+    'Needs Work Authorization', 'Employer Work Permit Support', 'Support Source', 'Support Evidence', 'Support Evidence URL',
     'Cover Letter Included', 'Referral Status', 'Current Stage',
   ], ...apps.map(app => {
     const view = applicationView(app, data.settings);
@@ -188,7 +188,7 @@ export function exportCsv(data: TrackerData, kind: 'applications' | 'events'): s
       app.id, view.employer, view.title, view.country, app.capture.location, view.provider, app.posting.jobId,
       app.posting.url, view.channel, view.submitted, view.version, resume?.filename, resume?.sha256, salary?.raw,
       salary?.min, salary?.max, salary?.currency, salary?.period, salary?.basis, view.needsWorkAuthorization,
-      view.permit, view.source, app.metadata?.supportEvidence, app.capture.coverLetter, view.referral, view.stage,
+      view.permit, view.source, view.supportEvidence, view.supportEvidenceUrl, app.capture.coverLetter, view.referral, view.stage,
     ];
   })] : [[
     'Application ID', 'Event Type', 'Occurred At', 'Recorded At', 'Source', 'Evidence Reference', 'Details', 'Interview Starts At',
