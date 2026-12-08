@@ -95,21 +95,25 @@ test('explains how to recover if the running Chrome context has no native API', 
   assert.equal(worker.schedule.size, 0);
 });
 
-test('carries a posting statement to its form in the same tab and never attaches it to another posting', async () => {
+test('carries posting details to their form in the same tab and never attaches them to another posting', async () => {
   const worker = await background(false);
   const listing = 'https://jobs.lever.co/example/cd39cc4e-056e-444c-8c17-9f97e34ddbce';
   const other = 'https://jobs.lever.co/example/984d1e7c-a35e-4707-9ac0-47d946513bb9';
   const support = { status: 'Yes', statement: 'Visa sponsorship is available for this role.' };
-  assert.equal((await worker.send({ type: 'posting-support', support }, listing)).accepted, true);
+  const details = { location: 'Bucharest', postingSupport: support };
+  assert.equal((await worker.send({ type: 'posting-details', details }, listing)).accepted, true);
   assert.equal(Object.keys((await worker.send({ type: 'read' })).applications ?? {}).length, 0);
   assert.equal((await worker.send({ type: 'submit', capture: {} }, other + '/apply')).accepted, true);
   assert.equal((await worker.send({ type: 'submit', capture: {} }, listing + '/apply', 2)).accepted, true);
   const readPosting = async (url: string) => Object.values((await worker.send({ type: 'read' })).applications ?? {})
-    .find(app => app.posting.url === url)?.capture.postingSupport;
-  assert.equal(await readPosting(other), undefined);
-  assert.equal(await readPosting(listing), undefined);
+    .find(app => app.posting.url === url)?.capture;
+  assert.equal((await readPosting(other))?.location, undefined);
+  assert.equal((await readPosting(listing))?.postingSupport, undefined);
+  assert.equal((await readPosting(listing))?.location, undefined);
   assert.equal((await worker.send({ type: 'submit', capture: {} }, listing + '/apply')).accepted, true);
-  assert.deepEqual(await readPosting(listing), support);
-  assert.equal((await worker.send({ type: 'submit', capture: { postingSupport: null } }, listing + '/apply')).accepted, true);
-  assert.equal(await readPosting(listing), null);
+  assert.deepEqual((await readPosting(listing))?.postingSupport, support);
+  assert.equal((await readPosting(listing))?.location, 'Bucharest');
+  assert.equal((await worker.send({ type: 'submit', capture: { location: 'Cluj-Napoca', postingSupport: null } }, listing + '/apply')).accepted, true);
+  assert.equal((await readPosting(listing))?.postingSupport, null);
+  assert.equal((await readPosting(listing))?.location, 'Cluj-Napoca');
 });

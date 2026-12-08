@@ -6,7 +6,7 @@ import { captureApplication, isApplicationForm, isResumeInput, parseSalary, rece
 import { sha256 } from '../src/model.ts';
 import type { CaptureMessage } from '../src/model.ts';
 import { applyCapture, emptyState, resolveResumeVersion } from '../src/state.ts';
-import { applicationView } from '../src/dashboard.ts';
+import { applicationView, dashboard } from '../src/dashboard.ts';
 import { exportCsv, makeBackup, parseBackup } from '../src/backup.ts';
 import type { CaptureContext } from '../src/state.ts';
 
@@ -67,6 +67,38 @@ test('requires explicit confirmation wording outside the form', () => {
   assert.equal(receiptText(document), 'Your application has been submitted');
 });
 
+test('keeps the posting location and determines its country without replacing a manual correction', () => {
+  const { document, form } = fixture();
+  const location = document.querySelector('.job__location')!;
+  const state = emptyState();
+  const settings = { resumeHashes: {} };
+  for (const [place, country] of [
+    ['Bucharest', 'Romania'], ['București (Hybrid)', 'Romania'], ['Berlin, Germany', 'Germany'],
+    ['Bucharest / Helsinki', 'Unknown'], ['Remote, Europe', 'Unknown'], ['London', 'Unknown'],
+  ]) {
+    location.textContent = place;
+    applyCapture(state, { type: 'submit', capture: captureApplication(document, form) }, context(), start);
+    const [app] = Object.values(state.applications);
+    assert.equal(app.capture.location, place);
+    const view = applicationView(app, settings);
+    assert.equal(view.country, country);
+    assert.equal(dashboard([view], { country }).selected.length, 1);
+  }
+  location.textContent = 'Bucharest';
+  applyCapture(state, { type: 'submit', capture: captureApplication(document, form) }, context(), start);
+  const [app] = Object.values(state.applications);
+  app.metadata = { country: 'User-entered country' };
+  assert.equal(applicationView(app, settings).country, 'User-entered country');
+  assert.ok(exportCsv({ state, settings }, 'applications').includes('"User-entered country","Bucharest"'));
+  app.capture.location = undefined;
+  app.metadata.country = 'Bucharest';
+  const legacy = applicationView(app, settings);
+  assert.equal(legacy.country, 'Romania');
+  assert.equal(legacy.location, 'Bucharest');
+  assert.equal(app.metadata.country, 'Bucharest');
+  assert.ok(exportCsv({ state, settings }, 'applications').includes('"Romania","Bucharest"'));
+});
+
 test('captures the hash after Greenhouse replaces its file input and clears it on removal', { timeout: 3000 }, async () => {
   const beforeUpload = '<input type="file" id="resume">';
   const filename = 'resume.pdf';
@@ -99,7 +131,7 @@ test('captures the hash after Greenhouse replaces its file input and clears it o
   Object.defineProperty(browser.window.crypto, 'subtle', { value: crypto.subtle });
   Object.assign(browser.window, { chrome: { runtime: { sendMessage: async (message: CaptureMessage) => {
     messages.push(message);
-    if (message.type === 'posting-support') return { accepted: true };
+    if (message.type === 'posting-details') return { accepted: true };
     const accepted = applyCapture(state, message, context(), start);
     if (message.type === 'resume-digest' || (message.type === 'submit' && message.capture.resume?.sha256)) finishedHash();
     return { accepted };

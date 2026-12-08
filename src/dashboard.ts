@@ -1,4 +1,5 @@
 import { postingProvider } from './model.ts';
+import { countryForLocation, countryForPlace } from './country.ts';
 import type { Application, HiringEvent, Provider } from './model.ts';
 import { resolveResumeVersion } from './state.ts';
 import type { Settings } from './state.ts';
@@ -56,6 +57,7 @@ export interface ApplicationView {
   title: string;
   version: string;
   country: string;
+  location?: string;
   needsWorkAuthorization: 'Yes' | 'No' | 'Unknown';
   permit: string;
   source: string;
@@ -82,6 +84,8 @@ export function applicationView(app: Application, settings: Settings): Applicati
   const latest = postSubmission.filter(event => substantive.has(event.type)).at(-1);
   const referral = referralOrder.findLast(type => events.some(event => event.type === type));
   const manual = app.metadata;
+  const countryFromManualPlace = countryForPlace(manual?.country);
+  const location = app.capture.location ?? (countryFromManualPlace ? manual?.country : undefined);
   const hasManualSupport = manual?.permitSupport || manual?.supportEvidence
     || (manual?.supportSource && manual.supportSource !== 'Unknown');
   const captured = hasManualSupport ? undefined : app.capture.postingSupport;
@@ -95,7 +99,8 @@ export function applicationView(app: Application, settings: Settings): Applicati
     employer: app.capture.employer ?? app.posting.board,
     title: app.capture.title ?? 'Unknown position',
     version: app.metadata?.resumeVersionOverride ?? resolveResumeVersion(app.capture, settings) ?? 'Unknown',
-    country: app.metadata?.country ?? 'Unknown',
+    country: countryFromManualPlace ?? manual?.country ?? countryForLocation(location) ?? 'Unknown',
+    location,
     needsWorkAuthorization: app.metadata?.needsWorkAuthorization ?? app.capture.needsWorkAuthorization ?? 'Unknown',
     referral: referral ?? 'Unknown',
     stage: latest?.type ?? (submitted ? 'Submitted' : 'Pending Confirmation'),
@@ -121,9 +126,9 @@ export interface Filters {
 }
 
 function matches(row: ApplicationView, filters: Filters, fixedCohort: boolean): boolean {
-  const { employer, title, app, version, country, permit, source, referral, submitted } = row;
+  const { employer, title, app, version, country, location, permit, source, referral, submitted } = row;
   const search = filters.search?.trim().toLocaleLowerCase();
-  if (search && ![employer, title, app.posting.jobId, app.capture.location].some(value => value?.toLocaleLowerCase().includes(search))) return false;
+  if (search && ![employer, title, app.posting.jobId, location].some(value => value?.toLocaleLowerCase().includes(search))) return false;
   if ((filters.provider && row.provider !== filters.provider)
     || (filters.channel && row.channel !== filters.channel)) return false;
   if (!fixedCohort && ((filters.version && version !== filters.version) || (filters.permit && permit !== filters.permit))) return false;

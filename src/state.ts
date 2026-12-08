@@ -71,7 +71,7 @@ export function cleanCapture(input: unknown): Capture {
 
 export function applyCapture(
   state: TrackerState,
-  message: Exclude<CaptureMessage, { type: 'posting-support' }>,
+  message: Exclude<CaptureMessage, { type: 'posting-details' }>,
   context: CaptureContext,
   now: number,
   makeId: () => string = () => crypto.randomUUID(),

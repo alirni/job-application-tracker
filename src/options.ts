@@ -105,7 +105,7 @@ function render() {
   content('cohort-rate', documented.rate === undefined ? 'No confirmed applications' : percent.format(documented.rate));
 
   const search = get<HTMLInputElement>('search').value.trim().toLocaleLowerCase();
-  const matching = selected.filter(view => !search || [view.employer, view.title, view.app.capture.location, view.app.posting.jobId]
+  const matching = selected.filter(view => !search || [view.employer, view.title, view.location, view.app.posting.jobId]
     .some(value => value?.toLocaleLowerCase().includes(search)));
   content('application-count', matching.length ? `${countFormat.format(matching.length)} shown` : '');
   const rows = matching.map(view => {
@@ -145,7 +145,7 @@ function renderDetails(key: string, editing = false) {
   const resumeVersion = app.metadata?.resumeVersionOverride ? `${view.version}, manually selected` : view.version;
   const facts: [string, string, string?][] = [
     ['Hiring platform', view.provider], ['Application channel', view.channel], ['Stage', view.stage], ['Submitted', view.submitted ? dateTime.format(new Date(view.submitted)) : '—'],
-    ['Location', app.capture.location ?? view.country], ['Resume', app.capture.resume?.filename
+    ['Location', view.location ?? 'Unknown'], ['Country', view.country], ['Resume', app.capture.resume?.filename
       ? `${app.capture.resume.filename} (${resumeVersion})` : resumeVersion],
     ['Requested salary', app.capture.salary?.raw ?? 'Unknown'],
     ['Applicant needs work authorization', view.needsWorkAuthorization],

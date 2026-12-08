@@ -3,16 +3,16 @@ import type { TrackerData } from './backup.ts';
 import { applicationPage, postingAt, supportedUrl } from './model.ts';
 import { applyMail, cleanDelivery, emailOutcomeTypes, ingestMail, MAIL_ALARM, MAIL_BATCH, MAIL_HOST, mailState, recoverApplication } from './mail.ts';
 import type { MailDelivery } from './mail.ts';
-import type { CaptureMessage, PostingSupport } from './model.ts';
+import type { CaptureMessage, PostingDetails } from './model.ts';
 import { addEvent, applyCapture, cleanEvent, cleanMetadata, cleanPostingSupport, cleanText, emptyState } from './state.ts';
 
 const STORAGE_KEY = 'tracker';
-const POSTING_SUPPORT_MAX_AGE = 30 * 60 * 1000;
-const postingSessionKey = (tab: number) => `posting-support:${tab}`;
-interface SessionSupport {
+const POSTING_DETAILS_MAX_AGE = 30 * 60 * 1000;
+const postingSessionKey = (tab: number) => `posting-details:${tab}`;
+interface SessionPostingDetails {
   key: string;
   seenAt: number;
-  support: PostingSupport | null;
+  details: PostingDetails;
 }
 let storageJob: Promise<unknown> = Promise.resolve();
 
@@ -266,20 +266,22 @@ chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sen
     const now = Date.now();
     const capture = message as CaptureMessage;
     const sessionKey = postingSessionKey(tab);
-    if (capture.type === 'posting-support') {
+    if (capture.type === 'posting-details') {
       const posting = postingAt(url);
-      const support = cleanPostingSupport(capture.support);
+      const location = cleanText(capture.details?.location, 180);
+      const postingSupport = cleanPostingSupport(capture.details?.postingSupport);
       if (!posting || url.pathname.replace(/\/$/, '').toLowerCase() !== new URL(posting.url).pathname.toLowerCase()
-        || support === undefined) return false;
-      const cached: SessionSupport = { key: posting.key, seenAt: now, support };
+        || (!location && postingSupport === undefined)) return false;
+      const cached: SessionPostingDetails = { key: posting.key, seenAt: now, details: { location, postingSupport } };
       await chrome.storage.session.set({ [sessionKey]: cached });
       return true;
     }
-    if (capture.type === 'submit' && capture.capture && capture.capture.postingSupport === undefined) {
+    if (capture.type === 'submit' && capture.capture && (!capture.capture.location || capture.capture.postingSupport === undefined)) {
       const posting = applicationPage(url);
-      const cached = (await chrome.storage.session.get(sessionKey))[sessionKey] as SessionSupport | undefined;
-      if (cached && posting?.key === cached.key && now - cached.seenAt <= POSTING_SUPPORT_MAX_AGE) {
-        capture.capture.postingSupport = cached.support;
+      const cached = (await chrome.storage.session.get(sessionKey))[sessionKey] as SessionPostingDetails | undefined;
+      if (cached && posting?.key === cached.key && now - cached.seenAt <= POSTING_DETAILS_MAX_AGE) {
+        capture.capture.location ||= cached.details.location;
+        if (capture.capture.postingSupport === undefined) capture.capture.postingSupport = cached.details.postingSupport;
       }
     }
     const data = await readLocal();

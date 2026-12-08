@@ -104,10 +104,12 @@ export interface Capture {
   postingSupport?: PostingSupport | null;
 }
 
+export type PostingDetails = Pick<Capture, 'location' | 'postingSupport'>;
+
 export type CaptureMessage =
   | { type: 'submit'; capture: Capture; selectionId?: string }
   | { type: 'resume-digest'; filename: string; selectionId: string; sha256: string }
-  | { type: 'posting-support'; support: PostingSupport | null }
+  | { type: 'posting-details'; details: PostingDetails }
   | { type: 'receipt'; evidence: string; referrer?: string };
 
 export interface Application {

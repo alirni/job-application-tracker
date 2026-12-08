@@ -16,7 +16,9 @@ Tracking starts at launch. The two former Notion trackers informed the data mode
 
 Each application has an internal ID, a provider-scoped posting ID and URL, the dates of submission attempts and confirmation, and captured posting details. It keeps the requested salary as entered and adds structured amounts, currency, pay period, and gross or net status only where supported. Recognized yes/no answers to explicit work authorization questions are captured from the submitted form. Applicant work authorization needs are recorded separately from employer support for a new work permit for a person relocating from Armenia.
 
-The tracker can capture a clear English statement about visa or work permit sponsorship from a supported job description. The application keeps the statement and links it to the posting. When the application form has no description, open the posting first and continue in the same tab within 30 minutes. Conditional, conflicting, and unrecognized statements stay unknown. Use the application details to correct the recorded status or to add evidence from a company policy.
+The tracker keeps the location shown on a supported posting and uses recognized country and city names for country reporting. Ambiguous or multi-country locations remain unknown. A manually entered country takes precedence. If an older record has a recognized city in the country field, the city is used to determine the reporting country without rewriting the saved value.
+
+The tracker can capture a clear English statement about visa or work permit sponsorship from a supported job description. The application keeps the statement and links it to the posting. If the form lacks a location or description, open the posting first and continue in the same tab within 30 minutes. Conditional, conflicting, and unrecognized statements stay unknown. Use the application details to correct the recorded status or to add evidence from a company policy.
 
 Hiring events retain the occurrence date, recording date, source, and evidence. Referral requested, reported by an employee, and confirmed by the employer are separate events. Scheduled interviews also keep their start time.
 

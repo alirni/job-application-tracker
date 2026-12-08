@@ -1,4 +1,4 @@
-import { applicationScope, captureApplication, clickedSubmission, greenhouseResumeFilename, isApplicationForm, isGreenhouseResumeRemoval, isResumeInput, receiptText } from './forms.ts';
+import { applicationScope, captureApplication, clickedSubmission, greenhouseResumeFilename, isApplicationForm, isGreenhouseResumeRemoval, isResumeInput, postingLocation, receiptText } from './forms.ts';
 import { applicationPage, postingAt, providerAt, sha256, supportedUrl } from './model.ts';
 import type { CaptureMessage, Provider } from './model.ts';
 import { postingSupport } from './posting-support.ts';
@@ -105,7 +105,7 @@ document.addEventListener('submit', event => {
 }, true);
 
 let lastReceipt = '';
-let lastSupport = '';
+let lastPostingDetails = '';
 let receiptInFlight = false;
 let scanTimer: ReturnType<typeof setTimeout> | undefined;
 function scanReceipt() {
@@ -126,12 +126,13 @@ function scanReceipt() {
 function scanPage() {
   const url = supportedUrl(location.href);
   const posting = url && postingAt(url);
-  if (posting && url.pathname.replace(/\/$/, '').toLowerCase() === new URL(posting.url).pathname.toLowerCase()) {
-    const support = postingSupport(document, posting);
-    const signature = JSON.stringify([posting.key, support]);
-    if (support !== undefined && signature !== lastSupport) {
-      lastSupport = signature;
-      void send({ type: 'posting-support', support });
+  const provider = url && providerAt(url);
+  if (posting && provider && url.pathname.replace(/\/$/, '').toLowerCase() === new URL(posting.url).pathname.toLowerCase()) {
+    const details = { location: postingLocation(document, provider), postingSupport: postingSupport(document, posting) };
+    const signature = JSON.stringify([posting.key, details]);
+    if ((details.location || details.postingSupport !== undefined) && signature !== lastPostingDetails) {
+      lastPostingDetails = signature;
+      void send({ type: 'posting-details', details });
     }
   }
   scanReceipt();

@@ -132,6 +132,20 @@ export function clickedSubmission(target: Element, provider: Provider): HTMLElem
   if (/^(?:submit(?:\s+(?:my|your))?(?:\s+application)?|apply)$/i.test(label)) return applicationScope(button, provider);
 }
 
+export function postingLocation(document: Document, provider: Provider): string | undefined {
+  const selectors = provider === 'Lever' ? '.posting-header .location, .posting-headline .location'
+    : provider === 'Ashby' ? '.ashby-job-posting-location' : '.job__location, #app_body .location';
+  const hidden = 'form, [hidden], [aria-hidden="true"]';
+  const ashbyLocation = provider === 'Ashby' && Array.from(document.querySelectorAll('h2'))
+    .find(heading => !heading.closest(hidden) && text(heading.textContent) === 'Location')?.nextElementSibling;
+  const candidates = [ashbyLocation || undefined, ...document.querySelectorAll(selectors)];
+  for (const candidate of candidates) {
+    if (!candidate || candidate.closest(hidden)) continue;
+    const location = text(candidate.textContent);
+    if (location) return location;
+  }
+}
+
 export function captureApplication(
   document: Document, form: HTMLElement, captureResume?: Capture['resume'], provider: Provider = 'Greenhouse',
 ): Capture {
@@ -147,9 +161,6 @@ export function captureApplication(
   const employer = text(document.querySelector('.company-name')?.textContent).replace(/^at\s+/i, '')
     || text(companyTitle)
     || (companyMeta && !/^(?:greenhouse(?: software)?|ashby|lever)$/i.test(companyMeta) ? companyMeta : '');
-  const ashbyLocation = provider === 'Ashby' && Array.from(document.querySelectorAll('h2'))
-    .find(heading => text(heading.textContent) === 'Location')?.nextElementSibling;
-  const location = text((ashbyLocation || document.querySelector('.job__location, .location'))?.textContent);
   const pay = Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]), select, textarea'))
     .map(field => ({ label: fieldLabel(field), value: text(field.value) }))
     .filter(({ label, value }) => desiredPayLabel.test(label) && value && value.length <= 200);
@@ -158,7 +169,7 @@ export function captureApplication(
   return {
     title: title || undefined,
     employer: employer || undefined,
-    location: location || undefined,
+    location: postingLocation(document, provider),
     resume: captureResume,
     salary: pay.length === 1 ? parseSalary(pay[0].value, pay[0].label) : undefined,
     coverLetter: coverLetter ? 'Yes' : undefined,
