@@ -65,6 +65,17 @@ export function isResumeInput(input: HTMLInputElement): boolean {
   return input.type === 'file' && resumeLabel.test(label) && !coverLabel.test(label);
 }
 
+const greenhouseResumeAttachment = '.file-upload[aria-labelledby="upload-label-resume"] .file-upload__filename';
+
+export function greenhouseResumeFilename(form: HTMLElement): string | undefined {
+  const name = form.querySelector(`${greenhouseResumeAttachment} > p`);
+  if (name && !name.closest('[hidden], [aria-hidden="true"]')) return name.textContent?.trim() || undefined;
+}
+
+export function isGreenhouseResumeRemoval(target: Element): boolean {
+  return Boolean(target.closest(`${greenhouseResumeAttachment} button`));
+}
+
 export function parseSalary(raw: string, label: string): Salary {
   const result: Salary = { raw };
   const context = `${raw} ${label}`;

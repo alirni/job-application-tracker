@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import { build } from 'esbuild';
 import { captureApplication, isApplicationForm, isResumeInput, parseSalary, receiptText } from '../src/forms.ts';
 import { sha256 } from '../src/model.ts';
 import type { CaptureMessage } from '../src/model.ts';
@@ -64,6 +65,70 @@ test('requires explicit confirmation wording outside the form', () => {
   assert.equal(receiptText(document), undefined);
   document.body.innerHTML = '<main><h1>Your application has been submitted.</h1></main>';
   assert.equal(receiptText(document), 'Your application has been submitted');
+});
+
+test('captures the hash after Greenhouse replaces its file input and clears it on removal', { timeout: 3000 }, async () => {
+  const beforeUpload = '<input type="file" id="resume">';
+  const filename = 'resume.pdf';
+  const afterUpload = `<div class="file-upload__filename"><p>${filename}</p><button type="button" aria-label="Remove file"></button></div>`;
+  const browser = new JSDOM(`
+    <form id="application-form">
+      <input id="email" type="email">
+      <div class="file-upload" aria-labelledby="upload-label-resume">
+        <div id="upload-label-resume">Resume/CV</div>
+        <div class="file-upload__wrapper">${beforeUpload}</div>
+      </div>
+      <button type="submit">Submit application</button>
+    </form>`, { url: job, runScripts: 'outside-only' });
+  const { document } = browser.window;
+  const contentScript = await build({ entryPoints: ['src/content.ts'], bundle: true, write: false, format: 'iife' });
+  const events = new Map<string, EventListener>();
+  const add = document.addEventListener.bind(document);
+  document.addEventListener = (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+    if (listener && options === true && typeof listener === 'function') events.set(type, listener);
+    else add(type, listener, options);
+  };
+  const trusted = (type: string, target: Element) => events.get(type)!({ isTrusted: true, target } as unknown as Event);
+  const state = emptyState();
+  const messages: CaptureMessage[] = [];
+  const file = new File(['version 8.3'], filename);
+  const digest = await sha256(file);
+  const settings = { resumeHashes: { [digest]: '8.3' } };
+  let finishedHash!: () => void;
+  const hashed = new Promise<void>(resolve => { finishedHash = resolve; });
+  Object.defineProperty(browser.window.crypto, 'subtle', { value: crypto.subtle });
+  Object.assign(browser.window, { chrome: { runtime: { sendMessage: async (message: CaptureMessage) => {
+    messages.push(message);
+    if (message.type === 'posting-support') return { accepted: true };
+    const accepted = applyCapture(state, message, context(), start);
+    if (message.type === 'resume-digest' || (message.type === 'submit' && message.capture.resume?.sha256)) finishedHash();
+    return { accepted };
+  } } } });
+
+  try {
+    browser.window.eval(contentScript.outputFiles[0].text);
+    const input = document.querySelector('#resume')!;
+    Object.defineProperty(input, 'files', { value: [file] });
+    trusted('change', input);
+    const wrapper = document.querySelector('.file-upload__wrapper')!;
+    wrapper.innerHTML = afterUpload;
+    const submit = document.querySelector('button[type="submit"]')!;
+    trusted('click', submit);
+    await hashed;
+    const [app] = Object.values(state.applications);
+    assert.equal(app.capture.resume?.filename, filename);
+    assert.equal(resolveResumeVersion(app.capture, settings), '8.3');
+
+    trusted('click', wrapper.querySelector('button')!);
+    wrapper.innerHTML = beforeUpload;
+    wrapper.innerHTML = afterUpload;
+    trusted('click', submit);
+    const retry = messages.findLast(message => message.type === 'submit');
+    assert.equal(retry?.capture.resume?.filename, filename);
+    assert.equal(retry?.capture.resume?.sha256, undefined);
+  } finally {
+    browser.window.close();
+  }
 });
 
 test('records explicit authorization answers without inferring employer support', () => {

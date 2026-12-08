@@ -149,6 +149,7 @@ export function cleanMetadata(input: unknown): ApplicationMetadata {
   const value = input as ApplicationMetadata;
   return {
     country: cleanText(value.country, 90),
+    resumeVersionOverride: cleanText(value.resumeVersionOverride, 40),
     needsWorkAuthorization: isChoice(value.needsWorkAuthorization, supportValues) ? value.needsWorkAuthorization : undefined,
     permitSupport: isChoice(value.permitSupport, supportValues) ? value.permitSupport : undefined,
     supportSource: isChoice(value.supportSource, supportSources) ? value.supportSource : undefined,

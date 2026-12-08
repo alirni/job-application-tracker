@@ -142,10 +142,11 @@ function renderDetails(key: string, editing = false) {
   postingLink.hidden = !app.posting.url;
   if (app.posting.url) postingLink.href = app.posting.url;
   else postingLink.removeAttribute('href');
+  const resumeVersion = app.metadata?.resumeVersionOverride ? `${view.version}, manually selected` : view.version;
   const facts: [string, string, string?][] = [
     ['Hiring platform', view.provider], ['Application channel', view.channel], ['Stage', view.stage], ['Submitted', view.submitted ? dateTime.format(new Date(view.submitted)) : '—'],
     ['Location', app.capture.location ?? view.country], ['Resume', app.capture.resume?.filename
-      ? `${app.capture.resume.filename} (${view.version})` : view.version],
+      ? `${app.capture.resume.filename} (${resumeVersion})` : resumeVersion],
     ['Requested salary', app.capture.salary?.raw ?? 'Unknown'],
     ['Applicant needs work authorization', view.needsWorkAuthorization],
     ['Employer work permit support', view.permit], ['Support source', view.source], ['Referral status', view.referral],
@@ -202,8 +203,11 @@ function renderDetails(key: string, editing = false) {
   });
   get('history').replaceChildren(...list);
   if (editing) {
+    const versions = new Set(Object.values(data.settings.resumeHashes));
+    if (app.metadata?.resumeVersionOverride) versions.add(app.metadata.resumeVersionOverride);
+    options(formSelect(metadataForm, 'resumeVersionOverride'), [...versions].sort(), 'Use detected version');
     for (const [name, value] of Object.entries({
-      country: '', needsWorkAuthorization: '', permitSupport: '',
+      country: '', resumeVersionOverride: '', needsWorkAuthorization: '', permitSupport: '',
       supportSource: '', supportEvidence: '', ...app.metadata,
     })) {
       (metadataForm.elements.namedItem(name) as HTMLInputElement).value = value ?? '';

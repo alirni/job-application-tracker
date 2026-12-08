@@ -1,4 +1,4 @@
-import { applicationScope, captureApplication, clickedSubmission, isApplicationForm, isResumeInput, receiptText } from './forms.ts';
+import { applicationScope, captureApplication, clickedSubmission, greenhouseResumeFilename, isApplicationForm, isGreenhouseResumeRemoval, isResumeInput, receiptText } from './forms.ts';
 import { applicationPage, postingAt, providerAt, sha256, supportedUrl } from './model.ts';
 import type { CaptureMessage, Provider } from './model.ts';
 import { postingSupport } from './posting-support.ts';
@@ -56,12 +56,15 @@ function recordAttempt(form: HTMLElement, provider: Provider) {
     .flatMap(input => Array.from(input.files ?? []));
   const file = files.length === 1 ? files[0] : undefined;
   const remembered = formSelections.get(form);
+  const attached = provider === 'Greenhouse' ? greenhouseResumeFilename(form) : undefined;
+  const stillAttached = remembered && (attached ? attached === remembered.filename : hasAttachedFilename(form, remembered.filename));
   const selection = file ? selectionFor(file)
-    : files.length === 0 && remembered && hasAttachedFilename(form, remembered.filename) ? remembered : undefined;
-  const capture = captureApplication(document, form, selection ? {
+    : files.length === 0 && stillAttached ? remembered : undefined;
+  const resume = selection ? {
     filename: selection.filename,
     sha256: selection.hash,
-  } : undefined, provider);
+  } : files.length === 0 && attached ? { filename: attached } : undefined;
+  const capture = captureApplication(document, form, resume, provider);
   capture.postingSupport = postingSupport(document, posting);
   const attempt = send({ type: 'submit', capture, selectionId: selection?.id });
   if (selection && !selection.hash) {
@@ -87,6 +90,11 @@ document.addEventListener('click', event => {
   if (!event.isTrusted || !(event.target instanceof Element)) return;
   const provider = currentProvider();
   if (!provider) return;
+  if (provider === 'Greenhouse' && isGreenhouseResumeRemoval(event.target)) {
+    const form = applicationScope(event.target, provider);
+    if (form) formSelections.delete(form);
+    return;
+  }
   const form = clickedSubmission(event.target, provider);
   if (form) recordAttempt(form, provider);
 }, true);

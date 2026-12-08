@@ -180,7 +180,12 @@ async function handlePage(message: PageMessage) {
           ? data.state.applications[key] : undefined;
         if (!app) throw new Error('The application could not be found.');
         if (message.type === 'edit-application') {
-          app.metadata = cleanMetadata(message.metadata);
+          const metadata = cleanMetadata(message.metadata);
+          const version = metadata.resumeVersionOverride;
+          if (version && version !== app.metadata?.resumeVersionOverride && !Object.values(data.settings.resumeHashes).includes(version)) {
+            throw new Error('Choose a registered resume version.');
+          }
+          app.metadata = metadata;
         } else {
           const event = cleanEvent({
             ...message.event, id: crypto.randomUUID(), recordedAt: new Date().toISOString(), source: 'Manual',

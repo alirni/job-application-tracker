@@ -94,7 +94,7 @@ export function applicationView(app: Application, settings: Settings): Applicati
     channel: app.channel ?? (app.captureOrigin === 'Email' ? 'Unknown' : 'Employer Site'),
     employer: app.capture.employer ?? app.posting.board,
     title: app.capture.title ?? 'Unknown position',
-    version: resolveResumeVersion(app.capture, settings) ?? 'Unknown',
+    version: app.metadata?.resumeVersionOverride ?? resolveResumeVersion(app.capture, settings) ?? 'Unknown',
     country: app.metadata?.country ?? 'Unknown',
     needsWorkAuthorization: app.metadata?.needsWorkAuthorization ?? app.capture.needsWorkAuthorization ?? 'Unknown',
     referral: referral ?? 'Unknown',

@@ -135,6 +135,7 @@ export type HiringEventType = typeof eventTypes[number];
 
 export interface ApplicationMetadata {
   country?: string;
+  resumeVersionOverride?: string;
   needsWorkAuthorization?: typeof supportValues[number];
   permitSupport?: typeof supportValues[number];
   supportSource?: typeof supportSources[number];

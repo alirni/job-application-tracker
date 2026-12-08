@@ -7,7 +7,7 @@ import { exportCsv, makeBackup, mergeBackup, parseBackup } from '../src/backup.t
 import type { TrackerData } from '../src/backup.ts';
 import { applicationView, dashboard, timeline } from '../src/dashboard.ts';
 import type { Application, HiringEventType } from '../src/model.ts';
-import { addEvent, cleanEvent, emptyState } from '../src/state.ts';
+import { addEvent, cleanEvent, cleanMetadata, emptyState } from '../src/state.ts';
 
 const start = '2026-12-01T09:00:00.000Z';
 const now = new Date('2026-12-07T09:00:00.000Z');
@@ -110,13 +110,18 @@ test('renders the local dashboard and opens the retained application history', a
   const data = fixture();
   Object.assign(data.state.applications['eu/example/3'], { captureOrigin: 'Email', channel: 'LinkedIn Easy Apply' });
   Object.assign(data.state.applications['eu/example/4'], { captureOrigin: 'Email' });
+  data.settings.resumeHashes['b'.repeat(64)] = '8.3';
   const output = await build({ entryPoints: ['src/options.ts'], bundle: true, write: false, format: 'iife' });
   const markup = await readFile('extension/options.html', 'utf8');
   const browser = new JSDOM(markup, {
     url: 'https://extension.test/options.html', runScripts: 'outside-only',
     beforeParse(window) {
       Object.assign(window, { chrome: {
-        runtime: { sendMessage: async (message: { type: string }) => {
+        runtime: { sendMessage: async (message: { type: string; key?: string; metadata?: unknown }) => {
+          if (message.type === 'edit-application' && message.key) {
+            data.state.applications[message.key].metadata = cleanMetadata(message.metadata);
+            return { ok: true };
+          }
           assert.equal(message.type, 'read');
           return { ok: true, applications: data.state.applications, settings: data.settings };
         } },
@@ -148,6 +153,15 @@ test('renders the local dashboard and opens the retained application history', a
       assert.equal(document.querySelectorAll('#application-rows tr').length, count);
       assert.equal(document.getElementById('cohort-invites')?.textContent, cohort);
     }
+
+    const correction = document.querySelector<HTMLSelectElement>('select[name="resumeVersionOverride"]')!;
+    correction.value = '8.3';
+    correction.form!.dispatchEvent(new browser.window.Event('submit', { cancelable: true }));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.match(document.getElementById('detail-facts')?.textContent ?? '', /8\.3, manually selected/);
+    assert.equal(document.getElementById('cohort-invites')?.textContent, '0 of 0 invited');
+    const restored = parseBackup(JSON.parse(JSON.stringify(makeBackup(data))));
+    assert.equal(restored.applications.find(app => app.posting.jobId === '1')?.metadata?.resumeVersionOverride, '8.3');
   } finally {
     browser.window.close();
   }
