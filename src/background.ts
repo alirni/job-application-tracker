@@ -1,0 +1,259 @@
+import { BACKUP_LIMIT, mergeBackup, parseBackup } from './backup.ts';
+import type { TrackerData } from './backup.ts';
+import { supportedUrl } from './model.ts';
+import { applyMail, cleanDelivery, emailOutcomeTypes, ingestMail, MAIL_ALARM, MAIL_BATCH, MAIL_HOST, mailState, recoverApplication } from './mail.ts';
+import type { MailDelivery } from './mail.ts';
+import type { CaptureMessage } from './model.ts';
+import { addEvent, applyCapture, cleanEvent, cleanMetadata, cleanText, emptyState } from './state.ts';
+
+const STORAGE_KEY = 'tracker';
+let storageJob: Promise<unknown> = Promise.resolve();
+
+function serial<T>(operation: () => Promise<T>): Promise<T> {
+  const job = storageJob.then(operation);
+  storageJob = job.catch(() => undefined);
+  return job;
+}
+
+async function readLocal(): Promise<TrackerData> {
+  const stored = await chrome.storage.local.get(STORAGE_KEY);
+  const old = stored[STORAGE_KEY] as TrackerData | undefined;
+  return {
+    state: old?.state ?? emptyState(),
+    settings: { resumeHashes: old?.settings?.resumeHashes ?? {}, recentDays: old?.settings?.recentDays, mailEnabled: old?.settings?.mailEnabled },
+  };
+}
+
+function saveLocal(data: TrackerData) {
+  return chrome.storage.local.set({ [STORAGE_KEY]: data });
+}
+
+chrome.action.onClicked.addListener(() => { void chrome.runtime.openOptionsPage(); });
+chrome.tabs.onRemoved.addListener(tabId => {
+  void serial(async () => {
+    const data = await readLocal();
+    if (!data.state.pending[tabId]) return;
+    delete data.state.pending[tabId];
+    await saveLocal(data);
+  }).catch(() => undefined);
+});
+void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+
+let mailJob: Promise<number> | undefined;
+let mailStatus = '';
+
+async function bridge(message: object): Promise<Record<string, unknown>> {
+  if (typeof chrome.runtime.sendNativeMessage !== 'function') {
+    throw new Error('Chrome has not loaded Native Messaging. Reload Job Application Tracker in chrome://extensions, then reopen the dashboard.');
+  }
+  let reply: Record<string, unknown> | undefined;
+  try {
+    reply = await chrome.runtime.sendNativeMessage(MAIL_HOST, message) as Record<string, unknown> | undefined;
+  } catch (error) {
+    if (error instanceof Error && /native messaging host (?:not found|is forbidden)|no such native application/i.test(error.message)) {
+      throw new Error('Install the local Apple Mail bridge for this extension ID first.');
+    }
+    throw error;
+  }
+  if (!reply?.ok) throw new Error(typeof reply?.error === 'string' ? reply.error : 'Apple Mail bridge did not respond.');
+  return reply;
+}
+
+async function pollMail(): Promise<number> {
+  const enabled = await serial(async () => (await readLocal()).settings.mailEnabled);
+  if (!enabled) throw new Error('Enable the Apple Mail bridge first.');
+  const reply = await bridge({ type: 'read' });
+  if (!Array.isArray(reply.entries) || reply.entries.length > MAIL_BATCH) throw new Error('Apple Mail bridge returned an invalid queue.');
+  const acknowledged: string[] = [];
+  const deliveries: MailDelivery[] = [];
+  for (const entry of reply.entries) {
+    if (typeof entry?.filename !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.json$/i.test(entry.filename)) continue;
+    if (entry.delivery !== null) {
+      const delivery = cleanDelivery(entry.delivery);
+      if (!delivery) continue;
+      deliveries.push(delivery);
+    }
+    acknowledged.push(entry.filename);
+  }
+  if (deliveries.length) {
+    const saved = await serial(async () => {
+      const data = await readLocal();
+      if (!data.settings.mailEnabled) return false;
+      ingestMail(data.state, deliveries);
+      await saveLocal(data);
+      return true;
+    });
+    if (!saved) return 0;
+  }
+  if (acknowledged.length) await bridge({ type: 'ack', filenames: acknowledged });
+  mailStatus = reply.unreadable
+    ? 'One or more invalid queue files were moved to the local unreadable folder.'
+    : 'Local bridge connected.';
+  return deliveries.length;
+}
+
+function refreshMail() {
+  if (mailJob) return mailJob;
+  mailJob = pollMail().catch((error: unknown) => {
+    mailStatus = error instanceof Error ? error.message : 'Could not check Apple Mail.';
+    throw error;
+  }).finally(() => { mailJob = undefined; });
+  return mailJob;
+}
+
+function onMailAlarm(alarm: chrome.alarms.Alarm) {
+  if (alarm.name === MAIL_ALARM) void refreshMail().catch(() => undefined);
+}
+
+chrome.alarms?.onAlarm.addListener(onMailAlarm);
+
+async function configureAlarm(enabled: boolean) {
+  if (!chrome.alarms) return;
+  if (!chrome.alarms.onAlarm.hasListener(onMailAlarm)) chrome.alarms.onAlarm.addListener(onMailAlarm);
+  if (enabled) {
+    if (!await chrome.alarms.get(MAIL_ALARM)) await chrome.alarms.create(MAIL_ALARM, { periodInMinutes: 2 });
+  } else {
+    await chrome.alarms.clear(MAIL_ALARM);
+  }
+}
+
+async function restartMail() {
+  const enabled = (await serial(readLocal)).settings.mailEnabled;
+  await configureAlarm(Boolean(enabled));
+}
+chrome.runtime.onStartup.addListener(() => { void restartMail().catch(() => undefined); });
+void restartMail().catch(() => undefined);
+
+type PageMessage = { type: 'read' }
+  | { type: 'register-resume'; sha256: string; version: string }
+  | { type: 'edit-application'; key: string; metadata: unknown }
+  | { type: 'add-event'; key: string; event: Record<string, unknown> }
+  | { type: 'restore'; backup: string }
+  | { type: 'set-recent-days'; days: number }
+  | { type: 'set-mail'; enabled: boolean }
+  | { type: 'check-mail' }
+  | { type: 'dismiss-mail'; id: string }
+  | { type: 'recover-mail'; id: string; employer: string; title: string }
+  | { type: 'resolve-mail'; id: string; key: string; outcome: string; interviewStartsAt?: string };
+
+async function handlePage(message: PageMessage) {
+  if (message.type === 'check-mail') return { ok: true, count: await refreshMail() };
+  if (message.type === 'set-mail') {
+    if (message.enabled === true) await bridge({ type: 'ping' });
+    await serial(async () => {
+      const data = await readLocal();
+      data.settings.mailEnabled = message.enabled === true;
+      await saveLocal(data);
+    });
+    await configureAlarm(message.enabled === true);
+    if (message.enabled) await refreshMail();
+    else mailStatus = '';
+    return { ok: true };
+  }
+  return await serial(async () => {
+    const data = await readLocal();
+    switch (message.type) {
+      case 'read':
+        return { ok: true, applications: data.state.applications, settings: data.settings,
+          emailReview: data.state.mail?.review ?? [], mail: data.state.mail, mailStatus };
+      case 'register-resume': {
+        const version = cleanText(message.version, 40);
+        const digest = message.sha256;
+        if (!version || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) {
+          throw new Error('Choose a resume file and enter its version.');
+        }
+        data.settings.resumeHashes[digest] = version;
+        break;
+      }
+      case 'edit-application':
+      case 'add-event': {
+        const key = message.key;
+        const app = typeof key === 'string' && Object.hasOwn(data.state.applications, key)
+          ? data.state.applications[key] : undefined;
+        if (!app) throw new Error('The application could not be found.');
+        if (message.type === 'edit-application') {
+          app.metadata = cleanMetadata(message.metadata);
+        } else {
+          const event = cleanEvent({
+            ...message.event, id: crypto.randomUUID(), recordedAt: new Date().toISOString(), source: 'Manual',
+          });
+          if (!event) throw new Error('Enter the event, its date, and the supporting evidence. Scheduled interviews also need a start time.');
+          if (Date.parse(event.occurredAt) > Date.now()) throw new Error('The event date must be in the past.');
+          if (!addEvent(app, event)) throw new Error('This event is already in the application history.');
+        }
+        break;
+      }
+      case 'dismiss-mail':
+      case 'recover-mail':
+      case 'resolve-mail': {
+        const queue = mailState(data.state);
+        const item = queue.review.find(entry => entry.id === message.id);
+        if (!item) throw new Error('This message has already been reviewed.');
+        if (message.type === 'resolve-mail') {
+          const key = message.key;
+          const app = typeof key === 'string' && Object.hasOwn(data.state.applications, key)
+            ? data.state.applications[key] : undefined;
+          const outcome = emailOutcomeTypes.find(type => type === message.outcome);
+          if (!app || !outcome) throw new Error('Choose an application and the outcome supported by the message.');
+          if (!applyMail(app, item, outcome, message.interviewStartsAt)) throw new Error('Enter the scheduled interview time.');
+        } else if (message.type === 'recover-mail') {
+          const employer = cleanText(message.employer, 180);
+          const title = cleanText(message.title, 200);
+          if (!employer || !title || !recoverApplication(data.state, item, employer, title)) {
+            throw new Error('Enter the employer and exact job title. If the application is already tracked, link the email to that entry.');
+          }
+        } else {
+          queue.dismissed.push(item.id);
+        }
+        queue.review = queue.review.filter(entry => entry.id !== item.id);
+        ingestMail(data.state, []);
+        break;
+      }
+      case 'set-recent-days':
+        if (!Number.isInteger(message.days) || message.days < 1 || message.days > 365) {
+          throw new Error('Set the recent window between 1 and 365 days.');
+        }
+        data.settings.recentDays = message.days;
+        break;
+      case 'restore': {
+        if (typeof message.backup !== 'string' || new TextEncoder().encode(message.backup).byteLength > BACKUP_LIMIT) {
+          throw new Error('Choose a JSON backup no larger than 10 MB.');
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(message.backup);
+        } catch {
+          throw new Error('This file is not valid JSON.');
+        }
+        const result = mergeBackup(data, parseBackup(parsed));
+        await saveLocal(data);
+        return { ok: true, ...result };
+      }
+      default:
+        return { ok: false };
+    }
+    await saveLocal(data);
+    return { ok: true };
+  });
+}
+
+chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || !message || typeof message !== 'object') return false;
+  if (sender.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('options.html')) {
+    void handlePage(message as PageMessage).then(reply, (error: unknown) => {
+      reply({ ok: false, error: error instanceof Error ? error.message : 'The request failed.' });
+    });
+    return true;
+  }
+  const url = sender.url && supportedUrl(sender.url);
+  const tab = sender.tab?.id;
+  if (!url || tab === undefined || sender.frameId !== 0) return false;
+  const context = { url, tab, documentId: sender.documentId };
+  void serial(async () => {
+    const data = await readLocal();
+    const accepted = applyCapture(data.state, message as CaptureMessage, context, Date.now());
+    if (accepted) await saveLocal(data);
+    return accepted;
+  }).then(accepted => reply({ accepted }), () => reply({ accepted: false }));
+  return true;
+});

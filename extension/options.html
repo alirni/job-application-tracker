@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Job Application Tracker</title>
+  <link rel="stylesheet" href="options.css">
+  <script defer src="options.js"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div>
+        <h1>Job Application Tracker</h1>
+        <p>Applications and interview outcomes in this Chrome profile.</p>
+      </div>
+      <nav aria-label="Tracker sections">
+        <a href="#dashboard">Dashboard</a>
+        <a href="#applications">Applications</a>
+        <a href="#email">Email review</a>
+        <a href="#settings">Backups &amp; settings</a>
+      </nav>
+    </header>
+
+    <p id="load-error" class="error" role="status" hidden></p>
+
+    <section id="dashboard" aria-labelledby="dashboard-heading" class="panel">
+      <div class="section-heading">
+        <h2 id="dashboard-heading">Dashboard</h2>
+        <label class="inline-field" for="recent-days">Recent window
+          <input id="recent-days" type="number" value="14" min="1" max="365" step="1"> days
+        </label>
+      </div>
+      <form id="filters" class="filters">
+        <label>Hiring platform<select name="provider"><option value="">All platforms</option></select></label>
+        <label>Resume version<select name="version"><option value="">All versions</option></select></label>
+        <label>Country<select name="country"><option value="">All countries</option></select></label>
+        <label>Work permit support<select name="permit"><option value="">Any support</option></select></label>
+        <label>Support source<select name="source"><option value="">All sources</option></select></label>
+        <label>Referral status<select name="referral"><option value="">All statuses</option></select></label>
+        <label>Submitted from<input type="date" name="from"></label>
+        <label>Submitted through<input type="date" name="through"></label>
+        <button type="reset" class="secondary">Clear filters</button>
+      </form>
+      <p id="filter-error" role="status" class="error" hidden></p>
+      <dl class="metrics" aria-label="Application outcomes">
+        <div><dt>Confirmed applications</dt><dd id="confirmed">—</dd></div>
+        <div><dt>Interview invitations</dt><dd><span id="invites">—</span><small id="invite-rate"></small></dd></div>
+        <div><dt>Rejected before interview</dt><dd id="rejected">—</dd></div>
+        <div><dt>No response</dt><dd id="no-response">—</dd></div>
+        <div><dt>Median time to first reply</dt><dd><span id="reply">—</span><small id="timed"></small></dd></div>
+        <div><dt>Recent confirmed</dt><dd id="recent">—</dd></div>
+      </dl>
+      <p class="muted" id="pending"></p>
+      <div class="cohort">
+        <div>
+          <h3>Resume 8.0 with documented work permit support</h3>
+          <p>Uses the other filters above with version 8.0 and documented support fixed.</p>
+        </div>
+        <div class="cohort-number">
+          <strong id="cohort-invites">—</strong>
+          <span id="cohort-rate"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="applications" class="panel" aria-labelledby="applications-heading">
+      <div class="section-heading">
+        <h2 id="applications-heading">Applications</h2>
+        <label class="list-search">Search applications
+          <input type="search" id="search" placeholder="Employer, role, or job ID">
+        </label>
+      </div>
+      <p id="application-count" class="muted" aria-live="polite"></p>
+      <p id="empty" class="empty" hidden></p>
+      <div id="table-wrap" class="table-wrap" hidden>
+        <table>
+          <thead><tr><th scope="col">Employer and role</th><th scope="col">Submitted</th><th scope="col">Country</th><th scope="col">Resume</th><th scope="col">Latest stage</th></tr></thead>
+          <tbody id="application-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="email" class="panel" aria-labelledby="email-heading">
+      <div class="section-heading">
+        <h2 id="email-heading">Email review</h2>
+        <div class="actions">
+          <button type="button" id="mail-toggle" class="secondary">Enable Apple Mail bridge</button>
+          <button type="button" id="mail-check" class="secondary" disabled>Check queue now</button>
+        </div>
+      </div>
+      <p id="mail-status" class="muted"></p>
+      <p id="mail-feedback" role="status"></p>
+      <div id="mail-queue" class="mail-list"></div>
+    </section>
+
+    <section id="settings" class="panel" aria-labelledby="settings-heading">
+      <h2 id="settings-heading">Backups &amp; settings</h2>
+      <div class="settings-grid">
+        <div>
+          <h3>Backup and export</h3>
+          <p>Removing the extension clears local data. Save a JSON backup to restore applications, events, and registered resumes.</p>
+          <div class="actions">
+            <button type="button" id="backup" class="secondary">Download JSON backup</button>
+            <button type="button" id="applications-csv" class="secondary">Applications CSV</button>
+            <button type="button" id="events-csv" class="secondary">Events CSV</button>
+          </div>
+          <form id="restore" class="stack">
+            <label>Restore backup<input name="backup" type="file" accept=".json,application/json" required></label>
+            <button type="submit" class="secondary">Merge backup</button>
+          </form>
+        </div>
+        <div>
+          <h3>Resume versions</h3>
+          <p>Register a file once so the tracker can recognize the exact version. Only its fingerprint and version are saved.</p>
+          <form id="resume" class="stack">
+            <label>Version<input name="version" type="text" required maxlength="40" placeholder="8.0"></label>
+            <label>Resume file<input name="file" type="file" required></label>
+            <button type="submit">Register version</button>
+          </form>
+          <p id="registered" class="muted"></p>
+        </div>
+      </div>
+      <p id="settings-feedback" role="status"></p>
+    </section>
+  </main>
+
+  <dialog id="details" aria-labelledby="detail-title">
+    <div class="dialog-header">
+      <div>
+        <p id="detail-company" class="muted"></p>
+        <h2 id="detail-title"></h2>
+        <a id="detail-link" target="_blank" rel="noopener noreferrer">View job posting</a>
+      </div>
+      <form method="dialog"><button type="submit" class="secondary" aria-label="Close details">Close</button></form>
+    </div>
+    <dl id="detail-facts" class="facts"></dl>
+    <section aria-labelledby="history-title">
+      <h3 id="history-title">Event history</h3>
+      <ol id="history" class="timeline"></ol>
+    </section>
+    <details>
+      <summary>Record an outcome</summary>
+      <form id="event" class="stack">
+        <div class="pair">
+          <label>Event<select name="type" required></select></label>
+          <label>Date and time<input type="datetime-local" name="occurredAt" required></label>
+        </div>
+        <label id="interview-time" hidden>Interview start<input type="datetime-local" name="interviewStartsAt"></label>
+        <label>Evidence reference or note<textarea name="evidence" rows="2" maxlength="800" required></textarea></label>
+        <button type="submit">Add event</button>
+      </form>
+    </details>
+    <details>
+      <summary>Edit location and work permit details</summary>
+      <form id="metadata" class="stack">
+        <label>Country<input name="country" type="text" maxlength="90"></label>
+        <div class="pair">
+          <label>Applicant needs work authorization<select name="needsWorkAuthorization"></select></label>
+          <label>Employer supports a new work permit<select name="permitSupport"></select></label>
+        </div>
+        <label>Support source<select name="supportSource"></select></label>
+        <label>Evidence link or relevant statement<textarea name="supportEvidence" rows="2" maxlength="800"></textarea></label>
+        <button type="submit">Save details</button>
+      </form>
+    </details>
+    <p id="detail-feedback" role="status"></p>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,119 @@
+import { applicationScope, captureApplication, clickedSubmission, isApplicationForm, isResumeInput, receiptText } from './forms.ts';
+import { applicationPage, providerAt, sha256, supportedUrl } from './model.ts';
+import type { CaptureMessage, Provider } from './model.ts';
+
+interface Selection {
+  id: string;
+  filename: string;
+  hash?: string;
+  digest: Promise<string | undefined>;
+}
+
+const selections = new WeakMap<File, Selection>();
+const formSelections = new WeakMap<HTMLElement, Selection>();
+
+function hasAttachedFilename(form: HTMLElement, filename: string): boolean {
+  const uploadContainers = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]'))
+    .filter(isResumeInput)
+    .map(input => input.closest('.ashby-application-form-field-entry, .application-field') ?? input.parentElement);
+  return uploadContainers.some(container => Array.from(container?.querySelectorAll<HTMLElement>('span, div, p') ?? []).some(element =>
+    element.children.length === 0 && element.textContent?.trim() === filename
+    && !element.closest('[hidden], [aria-hidden="true"]'),
+  ));
+}
+
+function selectionFor(file: File) {
+  const existing = selections.get(file);
+  if (existing) return existing;
+  const selection: Selection = {
+    id: crypto.randomUUID(),
+    filename: file.name,
+    digest: sha256(file).then(hash => {
+      selection.hash = hash;
+      return hash;
+    }).catch(() => undefined),
+  };
+  selections.set(file, selection);
+  return selection;
+}
+
+function send(message: CaptureMessage): Promise<boolean> {
+  return chrome.runtime.sendMessage(message).then((reply: { accepted?: boolean }) => reply?.accepted === true).catch(() => false);
+}
+
+function currentProvider(): Provider | undefined {
+  const url = supportedUrl(location.href);
+  return url && providerAt(url);
+}
+
+function recordAttempt(form: HTMLElement, provider: Provider) {
+  const url = supportedUrl(location.href);
+  if (!url || !applicationPage(url) || !isApplicationForm(form, provider)) return;
+  const files = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]'))
+    .filter(isResumeInput)
+    .flatMap(input => Array.from(input.files ?? []));
+  const file = files.length === 1 ? files[0] : undefined;
+  const remembered = formSelections.get(form);
+  const selection = file ? selectionFor(file)
+    : files.length === 0 && remembered && hasAttachedFilename(form, remembered.filename) ? remembered : undefined;
+  const capture = captureApplication(document, form, selection ? {
+    filename: selection.filename,
+    sha256: selection.hash,
+  } : undefined, provider);
+  const attempt = send({ type: 'submit', capture, selectionId: selection?.id });
+  if (selection && !selection.hash) {
+    void Promise.all([attempt, selection.digest]).then(([accepted, digest]) => {
+      if (accepted && digest) void send({
+        type: 'resume-digest', filename: selection.filename, selectionId: selection.id, sha256: digest,
+      });
+    });
+  }
+}
+
+document.addEventListener('change', event => {
+  if (!event.isTrusted || !(event.target instanceof HTMLInputElement) || !isResumeInput(event.target)) return;
+  const file = event.target.files?.[0];
+  const provider = currentProvider();
+  const form = provider && applicationScope(event.target, provider);
+  if (!form) return;
+  if (file) formSelections.set(form, selectionFor(file));
+  else formSelections.delete(form);
+}, true);
+
+document.addEventListener('click', event => {
+  if (!event.isTrusted || !(event.target instanceof Element)) return;
+  const provider = currentProvider();
+  if (!provider) return;
+  const form = clickedSubmission(event.target, provider);
+  if (form) recordAttempt(form, provider);
+}, true);
+
+document.addEventListener('submit', event => {
+  const provider = currentProvider();
+  if (provider && event.isTrusted && event.target instanceof HTMLFormElement) recordAttempt(event.target, provider);
+}, true);
+
+let lastReceipt = '';
+let receiptInFlight = false;
+let scanTimer: ReturnType<typeof setTimeout> | undefined;
+function scanReceipt() {
+  scanTimer = undefined;
+  if (receiptInFlight) return;
+  const provider = currentProvider();
+  if (!provider || (provider === 'Lever' && !/\/thanks\/?$/i.test(location.pathname))) return;
+  const evidence = receiptText(document, provider);
+  if (!evidence) return;
+  const receiptKey = location.origin + location.pathname + ':' + evidence;
+  if (receiptKey === lastReceipt) return;
+  receiptInFlight = true;
+  void send({ type: 'receipt', evidence, referrer: provider === 'Lever' ? document.referrer : undefined }).then(accepted => {
+    if (accepted) lastReceipt = receiptKey;
+  }).finally(() => { receiptInFlight = false; });
+}
+
+const observer = new MutationObserver(() => {
+  scanTimer ??= setTimeout(scanReceipt, 120);
+});
+observer.observe(document, { subtree: true, childList: true, characterData: true });
+document.addEventListener('DOMContentLoaded', scanReceipt, { once: true });
+window.addEventListener('pageshow', scanReceipt);

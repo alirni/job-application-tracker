@@ -1,0 +1,241 @@
+import { postingAt, supportedUrl } from './model.ts';
+import type { Application, HiringEventType, Posting } from './model.ts';
+import { cleanText, dateStamp } from './state.ts';
+import type { TrackerState } from './state.ts';
+
+export const MAIL_HOST = 'com.job_application_tracker.mail';
+export const MAIL_ALARM = 'apple-mail-import';
+export const MAIL_BATCH = 20;
+
+export type EmailOutcome = Exclude<HiringEventType, 'Referral Requested'>;
+
+export interface MailReview {
+  id: string;
+  messageId?: string;
+  receivedAt: string;
+  subject: string;
+  senderDomain?: string;
+  outcome?: EmailOutcome;
+  evidence: string;
+  interviewStartsAt?: string;
+  channel?: 'LinkedIn Easy Apply';
+  postings: Posting[];
+  references: string[];
+}
+
+export interface MailDelivery {
+  item: MailReview;
+  matchingText: string;
+}
+
+export interface MailState {
+  review: MailReview[];
+  dismissed: string[];
+}
+
+const rules: { type: EmailOutcome; detail: string; pattern: RegExp }[] = [
+  { type: 'Rejected', detail: 'The employer explicitly declined to proceed.',
+    pattern: /\b(?:we (?:will not|won't|are unable to|cannot) (?:be able to )?(?:move forward|proceed)|we (?:have )?decided (?:not to (?:move forward|proceed)|to move forward with other candidates)|your application (?:was|has been) (?:unsuccessful|rejected))\b/i },
+  { type: 'Interview Scheduled', detail: 'The message states that an interview has been scheduled.',
+    pattern: /\b(?:(?:your |the )?interview (?:is|has been|was) (?:scheduled|confirmed|booked)|we(?:'ve| have) (?:scheduled|booked) (?:your|an) interview)\b/i },
+  { type: 'Interview Invited', detail: 'The employer explicitly invited the applicant to an interview.',
+    pattern: /\b(?:interview invitation|invitation to interview|we(?:'d| would) like to invite you (?:to|for) (?:an? |a first[- ]round )?interview|you(?:'re| are) invited to (?:an? )?interview|please (?:choose|schedule|book) (?:a time for )?(?:your|an) interview)\b/i },
+  { type: 'Assessment Requested', detail: 'The employer asked the applicant to complete an assessment.',
+    pattern: /\b(?:please (?:complete|submit) (?:the |this |our |your )?(?:technical assessment|coding assessment|online assessment|take[- ]home (?:test|assignment|exercise)|coding (?:test|challenge))|we(?:'d| would) like you to complete (?:a |the |our )?(?:technical assessment|coding assessment|take[- ]home (?:test|assignment)|coding challenge))\b/i },
+  { type: 'Referral Confirmed', detail: 'The employer explicitly acknowledged a referral.',
+    pattern: /\b(?:we (?:have )?received your referral|we (?:have )?confirmed your referral|your employee referral (?:has been|was) confirmed)\b/i },
+  { type: 'Referral Reported', detail: 'The sender states that they referred the applicant.',
+    pattern: /\b(?:I (?:have )?referred you|I(?:'ve| have) submitted (?:your|a) referral|I submitted your referral)\b/i },
+  { type: 'Submission Confirmed', detail: 'The message explicitly acknowledges receipt of the application.',
+    pattern: /\b(?:thank you for (?:applying|submitting your application)|we (?:have )?(?:successfully )?received your application|your application (?:has been|was) (?:successfully )?(?:received|submitted)|^application received\b)/i },
+  { type: 'Employer Replied', detail: 'The sender is following up regarding the application.',
+    pattern: /\b(?:I(?:'m| am) (?:writing|reaching out) (?:to follow up )?(?:about|regarding) your application|we(?:'re| are) (?:writing|reaching out) (?:about|regarding) your application)\b/i },
+];
+
+export const emailOutcomeTypes = rules.map(rule => rule.type);
+
+const reviewSignal = /\b(?:interview|assessment|application (?:status|update|for)|your application|recruiting|recruiter|candidate|referral|hiring process)\b/i;
+const digestPattern = /^[a-f0-9]{64}$/;
+const possibleTime = /\b\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d)\b/g;
+
+function firstMessageText(body: string): string {
+  return body.slice(0, 24_000)
+    .split(/(?:^|\n)(?:On .{0,400} wrote:|[- ]{2,}(?:Original Message|Forwarded message)[- ]*|From:[^\n]+\n(?:Sent|Date):)/im, 1)[0]
+    .split(/\r?\n/).filter(line => !/^\s*>/.test(line)).join('\n');
+}
+
+async function digest(value: string) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function normalizedId(value: string): string | undefined {
+  const id = value.trim().replace(/^<|>$/g, '');
+  return /^[^\s<>@]+@[^\s<>@]+$/.test(id) && id.length <= 300 ? id : undefined;
+}
+
+export function emailedPosting(value: string): Posting | undefined {
+  const hosted = supportedUrl(value);
+  if (hosted) return postingAt(hosted);
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || !['www.linkedin.com', 'linkedin.com'].includes(url.host)) return;
+    const id = /^\/jobs\/view\/(\d+)\/?$/i.exec(url.pathname)?.[1];
+    if (id) return { key: 'linkedin/' + id, jobId: id, board: 'LinkedIn', url: 'https://www.linkedin.com/jobs/view/' + id, provider: 'LinkedIn' };
+  } catch {
+    return undefined;
+  }
+}
+
+export async function classifyMail(input: unknown): Promise<MailDelivery | undefined> {
+  if (!input || typeof input !== 'object') return;
+  const raw = input as Record<string, unknown>;
+  const subject = cleanText(raw.subject, 220) ?? '(No subject)';
+  const receivedAt = dateStamp(raw.receivedAt);
+  const messageId = typeof raw.messageId === 'string' ? normalizedId(raw.messageId) : undefined;
+  if (!receivedAt || !messageId || typeof raw.body !== 'string') return;
+  const body = firstMessageText(raw.body);
+  const text = subject + '\n' + body;
+  const matched = rules.filter(rule => rule.pattern.test(subject) || rule.pattern.test(body.replace(/\s+/g, ' ')));
+  if (!matched.length && !reviewSignal.test(text)) return;
+
+  // Generic acknowledgments can accompany a more specific decision.
+  const specifics = matched.filter(rule => rule.type !== 'Submission Confirmed' && rule.type !== 'Employer Replied');
+  const result = specifics.length === 1 ? specifics[0] : specifics.length > 1 ? undefined : matched[0];
+  const dates = [...new Set((body.match(possibleTime) ?? []).map(dateStamp).filter(Boolean))];
+  const urlMatches = text.match(/https:\/\/[^\s<>"'\])]+/gi) ?? [];
+  const postings = new Map<string, Posting>();
+  for (const match of urlMatches.slice(0, 40)) {
+    const posting = emailedPosting(match.replace(/[.,;!?]+$/, ''));
+    if (posting) postings.set(posting.key, posting);
+  }
+  const rawHeaders = typeof raw.headers === 'string' ? raw.headers.slice(0, 32_000).replace(/\r?\n[ \t]+/g, ' ') : '';
+  const parentHeaders = rawHeaders.match(/^(?:In-Reply-To|References):[^\r\n]+/gim) ?? [];
+  const parents = parentHeaders.flatMap(header => header.match(/<[^<>]+>/g) ?? [])
+    .map(normalizedId).filter((id): id is string => Boolean(id));
+  const references = await Promise.all([...new Set(parents)].slice(-24).map(digest));
+  const senderDomain = typeof raw.sender === 'string' ? /@([a-z0-9.-]+)\b/i.exec(raw.sender)?.[1]?.toLowerCase() : undefined;
+  return {
+    item: {
+      id: await digest(messageId), messageId, receivedAt, subject, senderDomain, outcome: result?.type,
+      evidence: result?.detail ?? 'The message may concern a hiring outcome and needs review.',
+      channel: result?.type === 'Submission Confirmed' && /\bLinkedIn Easy Apply\b/i.test(text) ? 'LinkedIn Easy Apply' : undefined,
+      interviewStartsAt: result?.type === 'Interview Scheduled' && dates.length === 1 ? dates[0] : undefined,
+      postings: [...postings.values()].slice(0, 8), references,
+    },
+    matchingText: body.slice(0, 5000),
+  };
+}
+
+export function mailState(state: TrackerState): MailState {
+  return state.mail ??= { review: [], dismissed: [] };
+}
+
+function words(value: string): string {
+  return ' ' + value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+}
+
+export function matchMail(state: TrackerState, item: MailReview, matchingText = ''): Application | undefined {
+  const apps = Object.values(state.applications).filter(app => app.attemptedAt <= item.receivedAt);
+  if (item.postings.length) {
+    // Conflicting linked postings need review, including links that are new to the tracker.
+    if (item.postings.length !== 1) return;
+    return apps.find(app => app.posting.key === item.postings[0].key);
+  }
+  const related = apps.filter(app => app.events?.some(event => item.references.includes(event.id.replace(/^mail:/, ''))));
+  if (related.length) return related.length === 1 ? related[0] : undefined;
+  const content = words(item.subject + '\n' + matchingText);
+  const possible = apps.filter(({ capture }) => {
+    if (!capture.employer || !capture.title) return false;
+    const employer = words(capture.employer);
+    const title = words(capture.title);
+    return employer.length >= 5 && title.length >= 7 && content.includes(employer) && content.includes(title);
+  });
+  if (possible.length === 1) return possible[0];
+}
+
+export function applyMail(app: Application, item: MailReview, outcome: EmailOutcome, scheduled?: string, now = new Date()): boolean {
+  const interviewStartsAt = outcome === 'Interview Scheduled' ? dateStamp(scheduled ?? item.interviewStartsAt) : undefined;
+  if (outcome === 'Interview Scheduled' && !interviewStartsAt) return false;
+  if (app.events?.some(event => event.id === 'mail:' + item.id)) return true;
+  const description = cleanText(`${item.evidence} Subject: ${item.subject}`, 760) ?? item.evidence;
+  if (!app.channel && app.captureOrigin === 'Email' && item.channel) app.channel = item.channel;
+  (app.events ??= []).push({
+    id: 'mail:' + item.id, type: outcome, occurredAt: item.receivedAt, recordedAt: now.toISOString(),
+    source: 'Email', evidence: description, interviewStartsAt, messageReference: item.messageId,
+  });
+  return true;
+}
+
+function knownMessage(state: TrackerState, id: string): boolean {
+  const mail = mailState(state);
+  return mail.dismissed.includes(id) || mail.review.some(item => item.id === id)
+    || Object.values(state.applications).some(app => app.events?.some(event => event.id === 'mail:' + id));
+}
+
+export function recoverApplication(state: TrackerState, item: MailReview, company?: string, role?: string, now = new Date()): Application | undefined {
+  if (item.outcome !== 'Submission Confirmed' || item.postings.length > 1) return;
+  const employer = cleanText(company, 180);
+  const title = cleanText(role, 200);
+  if (!item.postings.length && employer && title && Object.values(state.applications).some(app =>
+    app.capture.employer && app.capture.title && words(app.capture.employer) === words(employer)
+    && words(app.capture.title) === words(title),
+  )) return;
+  const posting = item.postings[0] ?? (employer && title ? {
+    key: 'email/' + item.id, board: 'Unknown', jobId: '', url: '', provider: 'Unknown' as const,
+  } : undefined);
+  if (!posting || Object.hasOwn(state.applications, posting.key)) return;
+  const recovered: Application = {
+    id: crypto.randomUUID(), posting, capture: { employer, title }, attemptedAt: item.receivedAt, captureOrigin: 'Email',
+  };
+  applyMail(recovered, item, item.outcome, undefined, now);
+  state.applications[posting.key] = recovered;
+  return recovered;
+}
+
+export function ingestMail(state: TrackerState, deliveries: MailDelivery[], now = new Date()) {
+  const queue = mailState(state);
+  for (const { item, matchingText } of [...deliveries].sort((a, b) => a.item.receivedAt.localeCompare(b.item.receivedAt))) {
+    if (knownMessage(state, item.id)) continue;
+    const app = matchMail(state, item, matchingText);
+    // A recognized receipt with exactly one direct posting can also register an application that the browser did not see.
+    if (!app && recoverApplication(state, item, undefined, undefined, now)) continue;
+    if (app && item.outcome && applyMail(app, item, item.outcome, undefined, now)) continue;
+    queue.review.push(item);
+  }
+  // A previous or manually matched email may now identify an earlier item in the same thread.
+  queue.review = queue.review.filter(item => {
+    const app = matchMail(state, item);
+    return !app || !item.outcome || !applyMail(app, item, item.outcome, undefined, now);
+  });
+}
+
+export function cleanMailReview(raw: unknown): MailReview | undefined {
+  if (!raw || typeof raw !== 'object') return;
+  const value = raw as Partial<MailReview>;
+  const receivedAt = dateStamp(value.receivedAt);
+  const subject = cleanText(value.subject, 220);
+  const evidence = cleanText(value.evidence, 400);
+  if (typeof value.id !== 'string' || !digestPattern.test(value.id) || !receivedAt || !subject || !evidence) return;
+  if (!Array.isArray(value.postings) || value.postings.length > 8 || !Array.isArray(value.references)
+    || value.references.length > 24 || !value.references.every(id => typeof id === 'string' && digestPattern.test(id))) return;
+  const postings = value.postings.map(posting => {
+    return typeof posting?.url === 'string' ? emailedPosting(posting.url) : undefined;
+  });
+  if (!postings.every((posting): posting is Posting => Boolean(posting))) return;
+  const outcome = rules.find(rule => rule.type === value.outcome)?.type;
+  if (value.outcome !== undefined && !outcome) return;
+  return {
+    id: value.id, messageId: typeof value.messageId === 'string' ? normalizedId(value.messageId) : undefined,
+    receivedAt, subject, evidence, postings, references: value.references,
+    senderDomain: cleanText(value.senderDomain, 130), outcome,
+    channel: value.channel === 'LinkedIn Easy Apply' ? value.channel : undefined, interviewStartsAt: dateStamp(value.interviewStartsAt),
+  };
+}
+
+export function cleanDelivery(raw: unknown): MailDelivery | undefined {
+  if (!raw || typeof raw !== 'object') return;
+  const value = raw as Partial<MailDelivery>;
+  const item = cleanMailReview(value.item);
+  if (item && typeof value.matchingText === 'string') return { item, matchingText: value.matchingText.slice(0, 5000) };
+}

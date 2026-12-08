@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { JSDOM } from 'jsdom';
+import { captureApplication, isApplicationForm, isResumeInput, parseSalary, receiptText } from '../src/forms.ts';
+import { sha256 } from '../src/model.ts';
+import type { CaptureMessage } from '../src/model.ts';
+import { applyCapture, emptyState, resolveResumeVersion } from '../src/state.ts';
+import type { CaptureContext } from '../src/state.ts';
+
+const job = 'https://job-boards.eu.greenhouse.io/example/jobs/123456?gh_src=tracking';
+const receipt = 'https://job-boards.eu.greenhouse.io/example/jobs/123456/confirmation?private_token=example';
+const start = Date.parse('2026-12-07T13:00:00Z');
+
+function context(href = job, tab = 7, documentId = 'posting'): CaptureContext {
+  return { url: new URL(href), tab, documentId };
+}
+
+function fixture() {
+  const dom = new JSDOM(`
+    <title>Job Application for Frontend Engineer at Example</title>
+    <main>
+      <div class="job__title"><h1>Frontend Engineer</h1><div class="job__location">Berlin, Germany</div></div>
+      <form id="application-form">
+        <input id="email" aria-label="Email" type="text" value="synthetic@example.invalid">
+        <input id="resume" type="file">
+        <input id="cover_letter" type="file">
+        <label for="pay">Expected annual gross salary in EUR</label>
+        <input id="pay" value="65,000 to 70,000">
+        <button type="submit">Submit application</button>
+      </form>
+    </main>`, { url: job });
+  const document = dom.window.document;
+  return { document, form: document.querySelector('form')! };
+}
+
+test('reads supported Greenhouse form fields and keeps other applicant fields out', async () => {
+  const { document, form } = fixture();
+  const resume = document.querySelector<HTMLInputElement>('#resume')!;
+  const cover = document.querySelector<HTMLInputElement>('#cover_letter')!;
+  assert.ok(isApplicationForm(form));
+  assert.ok(isResumeInput(resume));
+  assert.ok(!isResumeInput(cover));
+  const first = await sha256(new File(['first'], 'resume.pdf'));
+  const second = await sha256(new File(['second'], 'resume.pdf'));
+  assert.notEqual(first, second);
+  const capture = captureApplication(document, form, { filename: 'resume.pdf', sha256: first });
+  assert.equal(capture.employer, 'Example');
+  assert.equal(capture.title, 'Frontend Engineer');
+  assert.equal(capture.location, 'Berlin, Germany');
+  assert.deepEqual(capture.salary, {
+    raw: '65,000 to 70,000', currency: 'EUR', period: 'Year', basis: 'Gross', min: 65000, max: 70000,
+  });
+  assert.equal(JSON.stringify(capture).includes('synthetic@example.invalid'), false);
+  assert.deepEqual(parseSalary('$50', 'Expected salary'), { raw: '$50', min: 50, max: 50 });
+  assert.deepEqual(parseSalary('6.500,00', 'Expected monthly salary'), { raw: '6.500,00', period: 'Month' });
+});
+
+test('requires explicit confirmation wording outside the form', () => {
+  const { document } = fixture();
+  assert.equal(receiptText(document), undefined);
+  document.body.innerHTML = '<form><h2>Thank you for applying</h2></form><h1>Thank you for your interest</h1>';
+  assert.equal(receiptText(document), undefined);
+  document.body.innerHTML = '<main><h1>Your application has been submitted.</h1></main>';
+  assert.equal(receiptText(document), 'Your application has been submitted');
+});
+
+test('keeps a submit attempt pending and ignores unrelated or expired receipts', () => {
+  const state = emptyState();
+  const submit: CaptureMessage = { type: 'submit', capture: { title: 'Frontend Engineer' } };
+  const confirmation: CaptureMessage = { type: 'receipt', evidence: 'Thank you for applying' };
+  assert.equal(applyCapture(state, confirmation, context(receipt), start), false);
+  assert.equal(applyCapture(state, submit, context(), start, () => 'a-1'), true);
+  assert.equal(applyCapture(state, submit, context(), start + 200, () => 'duplicate'), true);
+  const application = Object.values(state.applications)[0];
+  assert.equal(Object.keys(state.applications).length, 1);
+  assert.equal(application.id, 'a-1');
+  assert.equal(application.confirmedAt, undefined);
+  assert.equal(applyCapture(state, confirmation, context(receipt.replace('123456', '123457')), start + 500), false);
+  assert.equal(applyCapture(state, confirmation, context(receipt, 8), start + 500), false);
+  assert.equal(applyCapture(state, confirmation, context(receipt), start + 31 * 60 * 1000), false);
+});
+
+test('confirms the correct file when two tabs used the same filename for the same job', () => {
+  const state = emptyState();
+  const attrs = { title: 'Engineer', resume: { filename: 'resume.pdf' } };
+  const hashA = 'a'.repeat(64);
+  const hashB = 'b'.repeat(64);
+  const confirm: CaptureMessage = { type: 'receipt', evidence: 'Thank you for applying' };
+  applyCapture(state, { type: 'submit', capture: attrs, selectionId: 'first' }, context(), start, () => 'a-1');
+  applyCapture(state, { type: 'submit', capture: attrs, selectionId: 'second' }, context(job, 8, 'other'), start + 20);
+  assert.equal(applyCapture(state, { type: 'resume-digest', filename: 'resume.pdf', selectionId: 'first', sha256: hashA }, context(), start + 40), true);
+  assert.equal(applyCapture(state, confirm, context(receipt, 7, 'receipt'), start + 60), true);
+  assert.equal(applyCapture(state, { type: 'resume-digest', filename: 'resume.pdf', selectionId: 'second', sha256: hashB }, context(job, 8, 'other'), start + 80), true);
+  const app = Object.values(state.applications)[0];
+  assert.equal(app.capture.resume?.sha256, hashA);
+  const settings = { resumeHashes: { [hashA]: '8.0', [hashB]: '8.1' } };
+  assert.equal(resolveResumeVersion(app.capture, settings), '8.0');
+  assert.equal(app.receipt?.url.includes('private_token'), false);
+});
