@@ -147,6 +147,7 @@ function renderDetails(key: string, editing = false) {
     ['Location', app.capture.location ?? view.country], ['Resume', app.capture.resume?.filename
       ? `${app.capture.resume.filename} (${view.version})` : view.version],
     ['Requested salary', app.capture.salary?.raw ?? 'Unknown'],
+    ['Applicant needs work authorization', view.needsWorkAuthorization],
     ['Employer work permit support', view.permit], ['Support source', view.source], ['Referral status', view.referral],
   ];
   if (app.metadata?.supportEvidence) facts.push(['Support evidence', app.metadata.supportEvidence]);
@@ -193,7 +194,7 @@ function renderDetails(key: string, editing = false) {
   get('history').replaceChildren(...list);
   if (editing) {
     for (const [name, value] of Object.entries({
-      country: '', needsWorkAuthorization: 'Unknown', permitSupport: 'Unknown',
+      country: '', needsWorkAuthorization: '', permitSupport: 'Unknown',
       supportSource: 'Unknown', supportEvidence: '', ...app.metadata,
     })) {
       (metadataForm.elements.namedItem(name) as HTMLInputElement).value = value ?? '';
@@ -403,7 +404,7 @@ options(formSelect(filtersForm, 'channel'), channels, 'All channels');
 options(formSelect(filtersForm, 'permit'), supportValues, 'Any support');
 options(formSelect(filtersForm, 'source'), supportSources, 'All sources');
 options(formSelect(eventForm, 'type'), eventTypes);
-options(formSelect(metadataForm, 'needsWorkAuthorization'), supportValues);
+options(formSelect(metadataForm, 'needsWorkAuthorization'), supportValues, 'Use captured answer');
 options(formSelect(metadataForm, 'permitSupport'), supportValues);
 options(formSelect(metadataForm, 'supportSource'), supportSources);
 filtersForm.addEventListener('input', render);

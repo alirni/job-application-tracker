@@ -56,6 +56,7 @@ export interface ApplicationView {
   title: string;
   version: string;
   country: string;
+  needsWorkAuthorization: 'Yes' | 'No' | 'Unknown';
   permit: string;
   source: string;
   referral: string;
@@ -87,6 +88,7 @@ export function applicationView(app: Application, settings: Settings): Applicati
     title: app.capture.title ?? 'Unknown position',
     version: resolveResumeVersion(app.capture, settings) ?? 'Unknown',
     country: app.metadata?.country ?? 'Unknown',
+    needsWorkAuthorization: app.metadata?.needsWorkAuthorization ?? app.capture.needsWorkAuthorization ?? 'Unknown',
     referral: referral ?? 'Unknown',
     stage: latest?.type ?? (submitted ? 'Submitted' : 'Pending Confirmation'),
     documentedPermit: permit === 'Yes' && (source === 'Job Posting' || source === 'Company Policy')

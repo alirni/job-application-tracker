@@ -55,6 +55,8 @@ export function cleanCapture(input: unknown): Capture {
       basis: cleanText(capture.salary?.basis, 8),
     } : undefined,
     coverLetter: capture.coverLetter === 'Yes' ? 'Yes' : undefined,
+    needsWorkAuthorization: capture.needsWorkAuthorization === 'Yes' || capture.needsWorkAuthorization === 'No'
+      ? capture.needsWorkAuthorization : undefined,
   };
 }
 

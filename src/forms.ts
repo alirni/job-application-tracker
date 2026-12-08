@@ -6,18 +6,45 @@ const coverLabel = /\bcover[\s_-]*letter\b/i;
 
 const desiredPayLabel =
   /(?:\b(?:desired|expected|requested|target|minimum)\b.{0,40}\b(?:salary|compensation|pay)\b|\b(?:salary|compensation|pay)\b.{0,35}\b(?:expectations?|requirements?|desired|requested)\b)/i;
+const authorizationQuestion =
+  /^(?:do|will|would) you\b(?:[ ,]+(?:now|currently|or|and|in the future|at any point))*[ ,]+(?:need|require)\b[^?]{0,120}\b(?:(?:work|employment) (?:visa|permit|authorization|authorisation)|visa sponsorship)\b/i;
 
 export function text(value: string | null | undefined): string {
   return value?.trim().replace(/\s+/g, ' ') ?? '';
 }
 
+function accessibleLabel(element: Element): string {
+  const ids = element.getAttribute('aria-labelledby')?.split(/\s+/) ?? [];
+  return text([element.getAttribute('aria-label'), ...ids.map(id => element.ownerDocument.getElementById(id)?.textContent)]
+    .filter(Boolean).join(' '));
+}
+
 export function fieldLabel(field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement): string {
-  const ids = field.getAttribute('aria-labelledby')?.split(/\s+/) ?? [];
-  return text([
-    field.getAttribute('aria-label'),
-    ...ids.map(id => field.ownerDocument.getElementById(id)?.textContent),
-    ...Array.from(field.labels ?? [], label => label.textContent),
-  ].filter(Boolean).join(' '));
+  return text([accessibleLabel(field), ...Array.from(field.labels ?? [], label => label.textContent)].filter(Boolean).join(' '));
+}
+
+function workAuthorizationAnswer(form: HTMLElement): Capture['needsWorkAuthorization'] {
+  const answers = new Set<'Yes' | 'No'>();
+  const controls = form.querySelectorAll<HTMLSelectElement | HTMLInputElement>('select:not([multiple]), input[type="radio"]:checked');
+  for (const control of controls) {
+    if (control.matches(':disabled') || control.closest('[hidden], [aria-hidden="true"]')) continue;
+    let question = fieldLabel(control);
+    let answer: string;
+    if (control.tagName === 'SELECT') {
+      const option = (control as HTMLSelectElement).selectedOptions[0];
+      if (!option || option.matches(':disabled') || !option.value.trim()) continue;
+      answer = text(option.label);
+    } else {
+      answer = question;
+      const group = control.closest('fieldset, [role="radiogroup"], .application-question, .ashby-application-form-field-entry');
+      if (!group || !form.contains(group)) continue;
+      question = accessibleLabel(group) || text(group.querySelector(':scope > legend, :scope > .application-label')?.textContent);
+    }
+    if (!authorizationQuestion.test(question)) continue;
+    if (/^yes$/i.test(answer)) answers.add('Yes');
+    if (/^no$/i.test(answer)) answers.add('No');
+  }
+  if (answers.size === 1) return answers.values().next().value;
 }
 
 function uploadLabel(input: HTMLInputElement): string {
@@ -124,6 +151,7 @@ export function captureApplication(
     resume: captureResume,
     salary: pay.length === 1 ? parseSalary(pay[0].value, pay[0].label) : undefined,
     coverLetter: coverLetter ? 'Yes' : undefined,
+    needsWorkAuthorization: workAuthorizationAnswer(form),
   };
 }
 

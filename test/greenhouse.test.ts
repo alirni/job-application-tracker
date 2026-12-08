@@ -5,6 +5,8 @@ import { captureApplication, isApplicationForm, isResumeInput, parseSalary, rece
 import { sha256 } from '../src/model.ts';
 import type { CaptureMessage } from '../src/model.ts';
 import { applyCapture, emptyState, resolveResumeVersion } from '../src/state.ts';
+import { applicationView } from '../src/dashboard.ts';
+import { exportCsv, makeBackup, parseBackup } from '../src/backup.ts';
 import type { CaptureContext } from '../src/state.ts';
 
 const job = 'https://job-boards.eu.greenhouse.io/example/jobs/123456?gh_src=tracking';
@@ -62,6 +64,45 @@ test('requires explicit confirmation wording outside the form', () => {
   assert.equal(receiptText(document), undefined);
   document.body.innerHTML = '<main><h1>Your application has been submitted.</h1></main>';
   assert.equal(receiptText(document), 'Your application has been submitted');
+});
+
+test('records explicit authorization answers without inferring employer support', () => {
+  const { document, form } = fixture();
+  const capture = () => captureApplication(document, form);
+  form.insertAdjacentHTML('beforeend', `
+    <label for="eligibility">Are you currently authorized to work in Germany?</label>
+    <select id="eligibility"><option selected>Yes</option><option>No</option></select>
+    <label for="auth">Will you now or in the future require sponsorship for employment visa status?</label>
+    <select id="auth"><option value="" selected>Choose</option><option value="1">Yes</option><option value="2">No</option></select>
+  `);
+  assert.equal(capture().needsWorkAuthorization, undefined);
+  const intake = document.querySelector<HTMLSelectElement>('#auth')!;
+  intake.value = '1';
+  assert.equal(capture().needsWorkAuthorization, 'Yes');
+  const state = emptyState();
+  applyCapture(state, { type: 'submit', capture: capture() }, context(), start, () => 'auth-1');
+  applyCapture(state, { type: 'receipt', evidence: 'Thank you for applying' }, context(receipt), start + 10);
+  const settings = { resumeHashes: {} };
+  const restored = parseBackup(JSON.parse(JSON.stringify(makeBackup({ state, settings }))));
+  const app = restored.applications[0];
+  assert.equal(applicationView(app, settings).needsWorkAuthorization, 'Yes');
+  assert.equal(applicationView(app, settings).permit, 'Unknown');
+  assert.match(exportCsv({ state, settings }, 'applications'), /"Yes","Unknown","Unknown"/);
+  app.metadata = { needsWorkAuthorization: 'No' };
+  assert.equal(applicationView(app, settings).needsWorkAuthorization, 'No');
+
+  form.insertAdjacentHTML('beforeend', `
+    <fieldset><legend>Do you need a work permit?</legend>
+      <label><input type="radio" name="permit" value="1">Yes</label>
+      <label><input type="radio" name="permit" value="0" checked>No</label>
+    </fieldset>
+  `);
+  assert.equal(capture().needsWorkAuthorization, undefined);
+  intake.disabled = true;
+  assert.equal(capture().needsWorkAuthorization, 'No');
+  intake.disabled = false;
+  intake.value = '2';
+  assert.equal(capture().needsWorkAuthorization, 'No');
 });
 
 test('keeps a submit attempt pending and ignores unrelated or expired receipts', () => {

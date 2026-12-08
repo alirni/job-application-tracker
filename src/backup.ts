@@ -187,7 +187,7 @@ export function exportCsv(data: TrackerData, kind: 'applications' | 'events'): s
     return [
       app.id, view.employer, view.title, view.country, app.capture.location, view.provider, app.posting.jobId,
       app.posting.url, view.channel, view.submitted, view.version, resume?.filename, resume?.sha256, salary?.raw,
-      salary?.min, salary?.max, salary?.currency, salary?.period, salary?.basis, app.metadata?.needsWorkAuthorization,
+      salary?.min, salary?.max, salary?.currency, salary?.period, salary?.basis, view.needsWorkAuthorization,
       view.permit, view.source, app.metadata?.supportEvidence, app.capture.coverLetter, view.referral, view.stage,
     ];
   })] : [[

@@ -14,7 +14,7 @@ Tracking starts at launch. The two former Notion trackers informed the data mode
 
 ## Application data
 
-Each application has an internal ID, a provider-scoped posting ID and URL, the dates of submission attempts and confirmation, and captured posting details. The current release tracks the employer-site channel. It keeps the requested salary as entered and adds structured amounts, currency, pay period, and gross or net status only where supported. Applicant work authorization needs are recorded separately from employer support for a new work permit for a person relocating from Armenia.
+Each application has an internal ID, a provider-scoped posting ID and URL, the dates of submission attempts and confirmation, and captured posting details. It keeps the requested salary as entered and adds structured amounts, currency, pay period, and gross or net status only where supported. Recognized yes/no answers to explicit work authorization questions are captured from the submitted form. Applicant work authorization needs are recorded separately from employer support for a new work permit for a person relocating from Armenia. Employer support and supporting evidence can be entered in the application details.
 
 Hiring events retain the occurrence date, recording date, source, and evidence. Referral requested, reported by an employee, and confirmed by the employer are separate events. Scheduled interviews also keep their start time.
 

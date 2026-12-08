@@ -95,6 +95,7 @@ export interface Capture {
   resume?: Resume;
   salary?: Salary;
   coverLetter?: 'Yes';
+  needsWorkAuthorization?: 'Yes' | 'No';
 }
 
 export type CaptureMessage =
