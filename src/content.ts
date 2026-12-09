@@ -106,6 +106,7 @@ document.addEventListener('submit', event => {
 
 let lastReceipt = '';
 let lastPostingDetails = '';
+let lastReady = '';
 let receiptInFlight = false;
 let scanTimer: ReturnType<typeof setTimeout> | undefined;
 function scanReceipt() {
@@ -127,6 +128,16 @@ function scanPage() {
   const url = supportedUrl(location.href);
   const posting = url && postingAt(url);
   const provider = url && providerAt(url);
+  if (url && provider) {
+    const formSelector = provider === 'Ashby' ? '#form[role="tabpanel"]' : 'form';
+    const ready = Boolean(applicationPage(url) && [...document.querySelectorAll<HTMLElement>(formSelector)]
+      .some(form => !form.closest('[hidden], [aria-hidden="true"]') && isApplicationForm(form, provider)));
+    const readiness = (url.origin + url.pathname) + ':' + ready;
+    if (readiness !== lastReady) {
+      lastReady = readiness;
+      void send({ type: 'tracking-ready', ready });
+    }
+  }
   if (posting && provider && url.pathname.replace(/\/$/, '').toLowerCase() === new URL(posting.url).pathname.toLowerCase()) {
     const details = { location: postingLocation(document, provider), postingSupport: postingSupport(document, posting) };
     const signature = JSON.stringify([posting.key, details]);

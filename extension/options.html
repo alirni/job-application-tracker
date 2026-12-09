@@ -72,6 +72,21 @@
           <input type="search" id="search" placeholder="Employer, role, or job ID">
         </label>
       </div>
+      <details>
+        <summary>Record a submitted application</summary>
+        <form id="manual-submission" class="stack">
+          <div class="pair">
+            <label>Employer<input name="employer" required maxlength="180"></label>
+            <label>Job title<input name="title" required maxlength="200"></label>
+          </div>
+          <div class="pair">
+            <label>Public posting URL (optional)<input name="url" type="url" maxlength="1500"></label>
+            <label>Submitted at<input name="submittedAt" type="datetime-local" required></label>
+          </div>
+          <button type="submit">Record submission</button>
+        </form>
+        <p id="manual-submission-feedback" role="status"></p>
+      </details>
       <p id="application-count" class="muted" aria-live="polite"></p>
       <p id="empty" class="empty" hidden></p>
       <div id="table-wrap" class="table-wrap" hidden>

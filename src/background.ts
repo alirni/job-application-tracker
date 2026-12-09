@@ -1,7 +1,7 @@
 import { BACKUP_LIMIT, mergeBackup, parseBackup } from './backup.ts';
 import type { TrackerData } from './backup.ts';
 import { applicationPage, postingAt, supportedUrl } from './model.ts';
-import { applyMail, cleanDelivery, emailOutcomeTypes, ingestMail, MAIL_ALARM, MAIL_BATCH, MAIL_HOST, mailState, recoverApplication } from './mail.ts';
+import { applyMail, cleanDelivery, emailOutcomeTypes, ingestMail, MAIL_ALARM, MAIL_BATCH, MAIL_HOST, mailState, recordManualSubmission, recoverApplication } from './mail.ts';
 import type { MailDelivery } from './mail.ts';
 import type { CaptureMessage, PostingDetails } from './model.ts';
 import { addEvent, applyCapture, cleanEvent, cleanMetadata, cleanPostingSupport, cleanText, emptyState } from './state.ts';
@@ -36,6 +36,38 @@ function saveLocal(data: TrackerData) {
 }
 
 chrome.action.onClicked.addListener(() => { void chrome.runtime.openOptionsPage(); });
+type BadgeState = 'ready' | 'fallback' | 'offline';
+let fallbackBadge: Exclude<BadgeState, 'ready'> = 'fallback';
+const badges: Record<BadgeState, { color: string; text: string; title: string }> = {
+  ready: { color: '#147246', text: '✓', title: 'Application form detected on this tab. Submit as usual.' },
+  fallback: { color: '#ad5000', text: '!', title: 'No application form detected on this tab. Use email or record a submission in the tracker.' },
+  offline: { color: '#a62323', text: '×', title: 'No application form detected on this tab and email import is unavailable. Open the tracker to check or record a submission.' },
+};
+
+async function setTrackingBadge(state: BadgeState, tabId?: number) {
+  const badge = badges[state];
+  await Promise.all([
+    chrome.action.setBadgeText?.({ tabId, text: badge.text }),
+    chrome.action.setBadgeBackgroundColor?.({ tabId, color: badge.color }),
+    chrome.action.setTitle?.({ tabId, title: badge.title }),
+  ]);
+}
+
+async function updateFallbackTab(tabId: number) {
+  if (await chrome.action.getBadgeText?.({ tabId }) !== badges.ready.text) await setTrackingBadge(fallbackBadge, tabId);
+}
+
+async function setFallbackBadge(state: typeof fallbackBadge) {
+  fallbackBadge = state;
+  await setTrackingBadge(state);
+  const tabs = await chrome.tabs.query?.({ active: true }) ?? [];
+  await Promise.all(tabs.flatMap(({ id }) => id === undefined ? [] : [updateFallbackTab(id)]));
+}
+chrome.tabs.onUpdated?.addListener((tabId, change) => {
+  if (change.status === 'loading') void setTrackingBadge(fallbackBadge, tabId).catch(() => undefined);
+});
+chrome.tabs.onActivated?.addListener(({ tabId }) => { void updateFallbackTab(tabId).catch(() => undefined); });
+void setTrackingBadge('fallback').catch(() => undefined);
 chrome.tabs.onRemoved.addListener(tabId => {
   void serial(async () => {
     await chrome.storage.session.remove(postingSessionKey(tabId));
@@ -102,8 +134,12 @@ async function pollMail(): Promise<number> {
 
 function refreshMail() {
   if (mailJob) return mailJob;
-  mailJob = pollMail().catch((error: unknown) => {
+  mailJob = pollMail().then(count => {
+    void setFallbackBadge('fallback').catch(() => undefined);
+    return count;
+  }).catch((error: unknown) => {
     mailStatus = error instanceof Error ? error.message : 'Could not check Apple Mail.';
+    void setFallbackBadge('offline').catch(() => undefined);
     throw error;
   }).finally(() => { mailJob = undefined; });
   return mailJob;
@@ -128,11 +164,14 @@ async function configureAlarm(enabled: boolean) {
 async function restartMail() {
   const enabled = (await serial(readLocal)).settings.mailEnabled;
   await configureAlarm(Boolean(enabled));
+  if (enabled) await refreshMail();
+  else await setFallbackBadge('offline');
 }
 chrome.runtime.onStartup.addListener(() => { void restartMail().catch(() => undefined); });
 void restartMail().catch(() => undefined);
 
 type PageMessage = { type: 'read' }
+  | { type: 'record-submission'; employer: unknown; title: unknown; url: unknown; submittedAt: unknown }
   | { type: 'register-resume'; sha256: string; version: string }
   | { type: 'edit-application'; key: string; metadata: unknown }
   | { type: 'add-event'; key: string; event: Record<string, unknown> }
@@ -155,7 +194,10 @@ async function handlePage(message: PageMessage) {
     });
     await configureAlarm(message.enabled === true);
     if (message.enabled) await refreshMail();
-    else mailStatus = '';
+    else {
+      mailStatus = '';
+      await setFallbackBadge('offline');
+    }
     return { ok: true };
   }
   return await serial(async () => {
@@ -164,6 +206,9 @@ async function handlePage(message: PageMessage) {
       case 'read':
         return { ok: true, applications: data.state.applications, settings: data.settings,
           emailReview: data.state.mail?.review ?? [], mail: data.state.mail, mailStatus };
+      case 'record-submission':
+        recordManualSubmission(data.state, message);
+        break;
       case 'register-resume': {
         const version = cleanText(message.version, 40);
         const digest = message.sha256;
@@ -266,6 +311,11 @@ chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sen
     const now = Date.now();
     const capture = message as CaptureMessage;
     const sessionKey = postingSessionKey(tab);
+    if (capture.type === 'tracking-ready') {
+      if (capture.ready === true && applicationPage(url)) await setTrackingBadge('ready', tab);
+      else await setTrackingBadge(fallbackBadge, tab);
+      return true;
+    }
     if (capture.type === 'posting-details') {
       const posting = postingAt(url);
       const location = cleanText(capture.details?.location, 180);

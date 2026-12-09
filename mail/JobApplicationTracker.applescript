@@ -74,7 +74,11 @@ using terms from application "Mail"
 							set receivedISO to (formatter's stringFromDate:receivedDate) as text
 							set stageName to "local queue write"
 							my enqueueMessage(mailID, receivedISO, mailSubject, mailSender, mailHeaders, mailText)
-							if isProbe then my reportRuleStatus("test queued")
+						if isProbe then
+							my reportRuleStatus("test queued")
+						else
+							my reportRuleStatus("hiring message queued")
+						end if
 						else if isProbe then
 							my reportRuleStatus("test excluded by sender and subject filter")
 						end if

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { makeBackup, mergeBackup, parseBackup } from '../src/backup.ts';
 import { applicationView, dashboard, timeline } from '../src/dashboard.ts';
-import { classifyMail, ingestMail, mailState, recoverApplication } from '../src/mail.ts';
+import { classifyMail, ingestMail, mailState, recordManualSubmission, recoverApplication } from '../src/mail.ts';
 import { postingAt } from '../src/model.ts';
 import type { Application } from '../src/model.ts';
 import { eligibleMailMetadata } from '../mail/screen.ts';
@@ -39,10 +39,51 @@ test('screens a shared mailbox by hiring subject or ATS sender before access to 
   assert.equal(eligibleMailMetadata('Interview invitation', 'Jane <jane@company.example>'), true);
   assert.equal(eligibleMailMetadata('Application for Frontend Engineer', 'person@company.example'), true);
   assert.equal(eligibleMailMetadata('Application received', 'Ashby <no-reply@ashbyhq.com>'), true);
+  assert.equal(eligibleMailMetadata('Your application was received!', 'Bob <no-reply@hibob.com>'), true);
+  assert.equal(eligibleMailMetadata('Your application was received!', 'Bob <no-reply@hibob.com.example>'), false);
   assert.equal(eligibleMailMetadata('Application received', 'registrar@school.example'), false);
   assert.equal(eligibleMailMetadata('Your credit card application has been received', 'no-reply@bank.example'), false);
   assert.equal(eligibleMailMetadata('Application received', 'no-reply@ashbyhq.com.example'), false);
   assert.equal(eligibleMailMetadata('Your weekly news from Ashby', 'no-reply@ashbyhq.com'), false);
+});
+
+test('recovers a named HiBob receipt without using the candidate session URL', async () => {
+  const receipt = raw('hibob', 'Your application was received!',
+    'Thank you for applying to the Senior WEB Developer (m/f/d) position at Example Marine. We received your application. https://example.careers.hibob.com/session?token=fixture');
+  receipt.sender = 'No-reply (via Bob) <no-reply@hibob.com>';
+  const first = await classifyMail(receipt);
+  assert.ok(first);
+  assert.deepEqual(first.item.postings, []);
+  const state = emptyState();
+  ingestMail(state, [first, first], now);
+  const [app] = Object.values(state.applications);
+  assert.equal(app.capture.employer, 'Example Marine');
+  assert.equal(app.capture.title, 'Senior WEB Developer (m/f/d)');
+  assert.equal(app.posting.provider, 'HiBob');
+  assert.equal(app.posting.url, '');
+  assert.deepEqual(timeline(app).map(event => event.type), ['Submitted']);
+  assert.equal(mailState(state).review.length, 0);
+  const second = await classifyMail({ ...receipt, messageId: 'second-hibob@example.invalid' });
+  assert.ok(second);
+  ingestMail(state, [second], now);
+  assert.equal(Object.keys(state.applications).length, 1);
+  assert.equal(mailState(state).review.length, 1);
+  const backup = makeBackup({ state, settings: { resumeHashes: {} } });
+  assert.equal(parseBackup(JSON.parse(JSON.stringify(backup))).applications[0].posting.provider, 'HiBob');
+  assert.doesNotMatch(JSON.stringify(backup), /token=fixture/);
+});
+
+test('records a submission on an unsupported site and restores its manual evidence', () => {
+  const state = emptyState();
+  const fields = { employer: 'Example Ltd', title: 'Frontend Engineer', url: 'https://careers.example/jobs/123?session=fixture', submittedAt: now.toISOString() };
+  recordManualSubmission(state, fields, now);
+  assert.throws(() => recordManualSubmission(state, fields, now), /already recorded/);
+  const backup = makeBackup({ state, settings: { resumeHashes: {} } });
+  const [app] = parseBackup(JSON.parse(JSON.stringify(backup))).applications;
+  assert.equal(app.posting.url, 'https://careers.example/jobs/123');
+  assert.equal(app.captureOrigin, 'Manual');
+  assert.deepEqual(timeline(app).map(({ type, source }) => [type, source]), [['Submitted', 'Manual']]);
+  assert.equal(dashboard([applicationView(app, { resumeHashes: {} })], {}).overall.confirmed, 1);
 });
 
 test('matches a receipt by posting, links a reply by thread, and handles retries without duplicating the application', async () => {

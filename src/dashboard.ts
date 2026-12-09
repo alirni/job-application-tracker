@@ -24,7 +24,7 @@ export const channels = ['Employer Site', 'LinkedIn Easy Apply', 'Unknown'] as c
 type ApplicationChannel = typeof channels[number];
 
 export function timeline(app: Application): TimelineItem[] {
-  const result: TimelineItem[] = app.captureOrigin === 'Email' ? [] : [
+  const result: TimelineItem[] = app.captureOrigin ? [] : [
     {
       type: 'Pending Confirmation', occurredAt: app.attemptedAt, recordedAt: app.attemptedAt,
       source: postingProvider(app.posting), evidence: 'Submission attempt', url: app.posting.url,
@@ -95,7 +95,7 @@ export function applicationView(app: Application, settings: Settings): Applicati
   return {
     app, submitted, source, permit, provider: postingProvider(app.posting),
     supportEvidence, supportEvidenceUrl: captured ? app.posting.url : undefined,
-    channel: app.channel ?? (app.captureOrigin === 'Email' ? 'Unknown' : 'Employer Site'),
+    channel: app.channel ?? (app.captureOrigin ? 'Unknown' : 'Employer Site'),
     employer: app.capture.employer ?? app.posting.board,
     title: app.capture.title ?? 'Unknown position',
     version: app.metadata?.resumeVersionOverride ?? resolveResumeVersion(app.capture, settings) ?? 'Unknown',

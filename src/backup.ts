@@ -3,7 +3,7 @@ import type { Application, HiringEvent } from './model.ts';
 import { addEvent, cleanCapture, cleanEvent, cleanMetadata, cleanText, dateStamp } from './state.ts';
 import type { Settings, TrackerState } from './state.ts';
 import { applicationView, timeline } from './dashboard.ts';
-import { cleanMailReview, emailedPosting, mailState } from './mail.ts';
+import { cleanMailReview, emailedPosting, mailState, manualPostingUrl } from './mail.ts';
 import type { MailState } from './mail.ts';
 
 export interface TrackerData {
@@ -44,10 +44,16 @@ function cleanApplication(raw: unknown): Application | undefined {
   if (!value) return;
   const id = cleanText(value.id, 100);
   const rawPosting = object(value.posting);
-  const posting = typeof rawPosting?.url === 'string' && rawPosting.url
+  const rawKey = typeof rawPosting?.key === 'string' ? rawPosting.key : '';
+  const rawUrl = typeof rawPosting?.url === 'string' ? rawPosting.url : '';
+  const customManual = value.captureOrigin === 'Manual' && /^manual\/[a-f0-9-]{36}$/.test(rawKey)
+    && typeof rawPosting?.url === 'string' && (!rawUrl || manualPostingUrl(rawUrl) === rawUrl);
+  const posting = customManual
+    ? { key: rawKey, board: 'Unknown', jobId: '', url: rawUrl, provider: 'Unknown' as const }
+    : typeof rawPosting?.url === 'string' && rawPosting.url
     ? emailedPosting(rawPosting.url)
     : value.captureOrigin === 'Email' && typeof rawPosting?.key === 'string' && /^email\/[a-f0-9]{64}$/.test(rawPosting.key)
-      ? { key: rawPosting.key, board: 'Unknown', jobId: '', url: '', provider: 'Unknown' as const }
+      ? { key: rawPosting.key, board: 'Unknown', jobId: '', url: '', provider: rawPosting.provider === 'HiBob' ? 'HiBob' as const : 'Unknown' as const }
       : undefined;
   const attemptedAt = dateStamp(value.attemptedAt);
   const confirmedAt = dateStamp(value.confirmedAt);
@@ -71,7 +77,7 @@ function cleanApplication(raw: unknown): Application | undefined {
   }
   return {
     id, posting, attemptedAt, confirmedAt, receipt, events,
-    captureOrigin: value.captureOrigin === 'Email' ? 'Email' : undefined,
+    captureOrigin: value.captureOrigin === 'Email' || value.captureOrigin === 'Manual' ? value.captureOrigin : undefined,
     channel: value.channel === 'LinkedIn Easy Apply' ? value.channel : undefined,
     capture: cleanCapture(value.capture), metadata: cleanMetadata(value.metadata),
   };

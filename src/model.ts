@@ -1,5 +1,5 @@
 export type HostedProvider = 'Greenhouse' | 'Ashby' | 'Lever';
-export type Provider = HostedProvider | 'LinkedIn' | 'Unknown';
+export type Provider = HostedProvider | 'HiBob' | 'LinkedIn' | 'Unknown';
 
 const providers: Readonly<Record<string, HostedProvider>> = {
   'job-boards.greenhouse.io': 'Greenhouse',
@@ -110,6 +110,7 @@ export type CaptureMessage =
   | { type: 'submit'; capture: Capture; selectionId?: string }
   | { type: 'resume-digest'; filename: string; selectionId: string; sha256: string }
   | { type: 'posting-details'; details: PostingDetails }
+  | { type: 'tracking-ready'; ready: boolean }
   | { type: 'receipt'; evidence: string; referrer?: string };
 
 export interface Application {
@@ -120,7 +121,7 @@ export interface Application {
   confirmedAt?: string;
   confirmedSelectionId?: string;
   receipt?: { url: string; text: string };
-  captureOrigin?: 'Email';
+  captureOrigin?: 'Email' | 'Manual';
   channel?: 'LinkedIn Easy Apply';
   metadata?: ApplicationMetadata;
   events?: HiringEvent[];

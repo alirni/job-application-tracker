@@ -129,7 +129,7 @@ function render() {
   get('empty').hidden = matching.length > 0;
   content('empty', views.length
     ? 'No applications match the current filters.'
-    : 'Applications from Greenhouse, Ashby, and Lever will appear here after your first submission attempt.');
+    : 'Applications appear here after a supported submission attempt, an imported receipt, or manual entry.');
 }
 
 function renderDetails(key: string, editing = false) {
@@ -412,7 +412,7 @@ function download(filename: string, text: string, media: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-options(formSelect(filtersForm, 'provider'), ['Greenhouse', 'Ashby', 'Lever', 'LinkedIn', 'Unknown'], 'All platforms');
+options(formSelect(filtersForm, 'provider'), ['Greenhouse', 'Ashby', 'Lever', 'HiBob', 'LinkedIn', 'Unknown'], 'All platforms');
 options(formSelect(filtersForm, 'channel'), channels, 'All channels');
 options(formSelect(filtersForm, 'permit'), supportValues, 'Any support');
 options(formSelect(filtersForm, 'source'), supportSources, 'All sources');
@@ -469,6 +469,16 @@ submit(resumeForm, 'settings-feedback', async fields => {
   await request({ type: 'register-resume', sha256: await sha256(file), version: fields.get('version') });
   resumeForm.reset();
   return 'Resume version registered.';
+});
+const manualSubmission = get<HTMLFormElement>('manual-submission');
+const manualSubmittedAt = manualSubmission.elements.namedItem('submittedAt') as HTMLInputElement;
+manualSubmittedAt.value = localDateTime();
+submit(manualSubmission, 'manual-submission-feedback', async fields => {
+  const submittedAt = new Date(String(fields.get('submittedAt'))).toISOString();
+  await request({ ...Object.fromEntries(fields), type: 'record-submission', submittedAt });
+  manualSubmission.reset();
+  manualSubmittedAt.value = localDateTime();
+  return 'Application recorded.';
 });
 const restoreForm = get<HTMLFormElement>('restore');
 submit(restoreForm, 'settings-feedback', async fields => {

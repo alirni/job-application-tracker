@@ -6,6 +6,8 @@ Tracking starts at launch. The two former Notion trackers informed the data mode
 
 ## Local workflow
 
+- Before submitting, check the toolbar badge. Green means the extension recognizes a form in this tab. Orange means no form is detected and email import is available or being checked. Red means no form is detected and email import is paused or unavailable. The toolbar button opens the tracker to check the queue or record a submitted application manually. A green badge indicates form recognition. A page or email receipt still confirms submission.
+
 - Apply as usual on a directly hosted Greenhouse, Ashby, or Lever board. A detected submit attempt creates a **Pending Confirmation** application. A recognized receipt updates the same record to **Submitted**. Lever confirmation also needs to follow the same posting's application form in the same tab. Customized or unrecognized receipts stay pending.
 - Supported hosts include the US and EU Greenhouse and Lever boards and `jobs.ashbyhq.com`. Employer-hosted embeds and external redirects are outside this release. The extension neither fills nor submits application forms.
 - Register each resume file once in **Backups & settings**. The extension matches a selected file to its version by SHA-256 and keeps only the selected filename and fingerprint. If an application missed the file and you know which version you used, choose that registered version under **Edit application details**.
@@ -71,6 +73,7 @@ The email bridge works with a Gmail account in Apple Mail, including a regular p
 
 - A short, private local queue holds the message long enough to classify it. Only message text for likely hiring messages and the two thread headers enter the queue. Chrome stores outcomes, message references, and review summaries. It does not store the full mail body or attachments. A queue file is removed after Chrome records or reviews its outcome. Unreadable queue files are kept separately in the local Application Support directory for inspection.
 - The tracker first looks for a supported posting link or a known email reply thread, then requires a confident and unique employer and job title match. An explicit receipt with one recognized posting link, including a direct LinkedIn posting link, can recover an application that the browser did not see. A receipt without a link can create an application after you enter the employer and job title in review. Unclear messages remain in **Email review** and can be linked or dismissed. Email-only records keep unknown resume, salary, and channel values unless supported.
+- HiBob application acknowledgments can create email-only records when the receipt names the employer and role. The tracker ignores private candidate-session links.
 - Explicit interview invites, assessment requests, rejections, referral confirmations, and employee-reported referrals become events. If a scheduled interview's start time is unclear, the email remains in review. The receipt and page confirmation can both be retained as evidence for the same application. Repeated delivery of the same message is deduplicated.
 - Chrome queries the local bridge about every two minutes while open. The rule processes new messages only. Neither the host nor the extension uses a network API.
 

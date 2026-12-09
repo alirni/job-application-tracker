@@ -20,6 +20,7 @@ async function background(apiAvailable: boolean) {
     settings?: { mailEnabled?: boolean };
   }
   const hostCalls: string[] = [];
+  const badgeTexts = new Map<number | undefined, string>();
   const schedule = new Set<string>();
   let store: Record<string, unknown> = {};
   const session: Record<string, unknown> = {};
@@ -34,7 +35,10 @@ async function background(apiAvailable: boolean) {
         return { ok: true, entries: [] };
       } : undefined,
     },
-    action: { onClicked: { addListener() {} } },
+    action: {
+      onClicked: { addListener() {} },
+      setBadgeText: async ({ tabId, text }: { tabId?: number; text: string }) => { badgeTexts.set(tabId, text); },
+    },
     tabs: { onRemoved: { addListener() {} } },
     alarms: {
       onAlarm: { addListener() {}, hasListener: () => true },
@@ -60,7 +64,7 @@ async function background(apiAvailable: boolean) {
   const send = (message: object, url = optionsUrl + '#email', tab = 1) => new Promise<Reply>(
     resolve => listener(message, { id, url, tab: { id: tab }, frameId: 0 }, resolve),
   );
-  return { hostCalls, schedule, send };
+  return { badgeTexts, hostCalls, schedule, send };
 }
 
 test('loads the required Native Messaging bindings with the extension and waits for explicit activation', async () => {
@@ -83,6 +87,20 @@ test('loads the required Native Messaging bindings with the extension and waits 
   const paused = await worker.send({ type: 'set-mail', enabled: false });
   assert.equal(paused.ok, true);
   assert.equal(worker.schedule.size, 0);
+});
+
+test('reports direct capture readiness per tab and preserves the email fallback for other pages', async () => {
+  const worker = await background(true);
+  const form = 'https://jobs.lever.co/example/cd39cc4e-056e-444c-8c17-9f97e34ddbce/apply';
+  assert.equal((await worker.send({ type: 'tracking-ready', ready: true }, form, 8)).accepted, true);
+  assert.equal(worker.badgeTexts.get(8), '✓');
+  assert.equal((await worker.send({ type: 'read' })).ok, true);
+  assert.equal(worker.badgeTexts.get(undefined), '×');
+  assert.equal((await worker.send({ type: 'set-mail', enabled: true })).ok, true);
+  assert.equal(worker.badgeTexts.get(undefined), '!');
+  assert.equal(worker.badgeTexts.get(8), '✓');
+  assert.equal((await worker.send({ type: 'tracking-ready', ready: false }, form, 8)).accepted, true);
+  assert.equal(worker.badgeTexts.get(8), '!');
 });
 
 test('explains how to recover if the running Chrome context has no native API', async () => {

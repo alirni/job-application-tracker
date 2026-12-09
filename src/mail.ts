@@ -21,6 +21,7 @@ export interface MailReview {
   channel?: 'LinkedIn Easy Apply';
   postings: Posting[];
   references: string[];
+  hiBobApplication?: { employer: string; title: string };
 }
 
 export interface MailDelivery {
@@ -79,12 +80,57 @@ export function emailedPosting(value: string): Posting | undefined {
   if (hosted) return postingAt(hosted);
   try {
     const url = new URL(value);
-    if (url.protocol !== 'https:' || !['www.linkedin.com', 'linkedin.com'].includes(url.host)) return;
+    if (url.protocol !== 'https:' || url.username || url.password) return;
+    if (/^[a-z0-9-]+\.careers\.hibob\.com$/.test(url.host)) {
+      const job = /^\/jobs\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:\/apply)?\/?$/i.exec(url.pathname)?.[1]?.toLowerCase();
+      const board = url.hostname.split('.')[0];
+      if (job) return { key: `hibob/${board}/${job}`, jobId: job, board, url: `${url.origin}/jobs/${job}`, provider: 'HiBob' };
+    }
+    if (!['www.linkedin.com', 'linkedin.com'].includes(url.host)) return;
     const id = /^\/jobs\/view\/(\d+)\/?$/i.exec(url.pathname)?.[1];
     if (id) return { key: 'linkedin/' + id, jobId: id, board: 'LinkedIn', url: 'https://www.linkedin.com/jobs/view/' + id, provider: 'LinkedIn' };
   } catch {
     return undefined;
   }
+}
+
+export function manualPostingUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.origin + url.pathname;
+  } catch {
+    return undefined;
+  }
+}
+
+export function recordManualSubmission(state: TrackerState, fields: {
+  employer: unknown; title: unknown; url: unknown; submittedAt: unknown;
+}, now = new Date()): void {
+  const employer = cleanText(fields.employer, 180);
+  const title = cleanText(fields.title, 200);
+  const submittedAt = dateStamp(fields.submittedAt);
+  if (!employer || !title || !submittedAt || submittedAt > now.toISOString()) {
+    throw new Error('Enter the employer, job title, and an application time in the past.');
+  }
+  const enteredUrl = cleanText(fields.url, 1500);
+  const knownPosting = enteredUrl && emailedPosting(enteredUrl);
+  const url = knownPosting ? knownPosting.url : enteredUrl && manualPostingUrl(enteredUrl);
+  if (enteredUrl && !url) throw new Error('Enter a public HTTPS posting link or leave it blank.');
+  const existing = knownPosting ? state.applications[knownPosting.key] : url
+    ? Object.values(state.applications).find(app => app.posting.url === url) : undefined;
+  if (existing?.confirmedAt || existing?.events?.some(event => event.type === 'Submission Confirmed')) {
+    throw new Error('This posting is already recorded as submitted.');
+  }
+  const id = existing?.id ?? crypto.randomUUID();
+  const posting = knownPosting || { key: 'manual/' + id, board: 'Unknown', jobId: '', url: url || '', provider: 'Unknown' as const };
+  const app: Application = existing ?? {
+    id, posting, attemptedAt: submittedAt, capture: { employer, title }, captureOrigin: 'Manual',
+  };
+  (app.events ??= []).push({
+    id: crypto.randomUUID(), type: 'Submission Confirmed', occurredAt: submittedAt,
+    recordedAt: now.toISOString(), source: 'Manual', evidence: 'Applicant reported submitting the application.',
+  });
+  state.applications[app.posting.key] = app;
 }
 
 export async function classifyMail(input: unknown): Promise<MailDelivery | undefined> {
@@ -115,6 +161,11 @@ export async function classifyMail(input: unknown): Promise<MailDelivery | undef
     .map(normalizedId).filter((id): id is string => Boolean(id));
   const references = await Promise.all([...new Set(parents)].slice(-24).map(digest));
   const senderDomain = typeof raw.sender === 'string' ? /@([a-z0-9.-]+)\b/i.exec(raw.sender)?.[1]?.toLowerCase() : undefined;
+  const hiBob = result?.type === 'Submission Confirmed' && senderDomain === 'hibob.com'
+    ? /\bthank you for applying to the (.{1,200}?) position at (.{1,180}?)\.\s+we (?:have )?received your application\b/i.exec(body.replace(/\s+/g, ' '))
+    : undefined;
+  const title = cleanText(hiBob?.[1], 200);
+  const employer = cleanText(hiBob?.[2], 180);
   return {
     item: {
       id: await digest(messageId), messageId, receivedAt, subject, senderDomain, outcome: result?.type,
@@ -122,6 +173,7 @@ export async function classifyMail(input: unknown): Promise<MailDelivery | undef
       channel: result?.type === 'Submission Confirmed' && /\bLinkedIn Easy Apply\b/i.test(text) ? 'LinkedIn Easy Apply' : undefined,
       interviewStartsAt: result?.type === 'Interview Scheduled' && dates.length === 1 ? dates[0] : undefined,
       postings: [...postings.values()].slice(0, 8), references,
+      hiBobApplication: employer && title ? { employer, title } : undefined,
     },
     matchingText: body.slice(0, 5000),
   };
@@ -151,7 +203,11 @@ export function matchMail(state: TrackerState, item: MailReview, matchingText = 
     const title = words(capture.title);
     return employer.length >= 5 && title.length >= 7 && content.includes(employer) && content.includes(title);
   });
-  if (possible.length === 1) return possible[0];
+  if (possible.length === 1) {
+    const [app] = possible;
+    if (item.hiBobApplication && (app.confirmedAt || app.events?.some(event => event.type === 'Submission Confirmed'))) return;
+    return app;
+  }
 }
 
 export function applyMail(app: Application, item: MailReview, outcome: EmailOutcome, scheduled?: string, now = new Date()): boolean {
@@ -175,14 +231,14 @@ function knownMessage(state: TrackerState, id: string): boolean {
 
 export function recoverApplication(state: TrackerState, item: MailReview, company?: string, role?: string, now = new Date()): Application | undefined {
   if (item.outcome !== 'Submission Confirmed' || item.postings.length > 1) return;
-  const employer = cleanText(company, 180);
-  const title = cleanText(role, 200);
+  const employer = cleanText(company ?? item.hiBobApplication?.employer, 180);
+  const title = cleanText(role ?? item.hiBobApplication?.title, 200);
   if (!item.postings.length && employer && title && Object.values(state.applications).some(app =>
     app.capture.employer && app.capture.title && words(app.capture.employer) === words(employer)
     && words(app.capture.title) === words(title),
   )) return;
   const posting = item.postings[0] ?? (employer && title ? {
-    key: 'email/' + item.id, board: 'Unknown', jobId: '', url: '', provider: 'Unknown' as const,
+    key: 'email/' + item.id, board: 'Unknown', jobId: '', url: '', provider: item.hiBobApplication ? 'HiBob' as const : 'Unknown' as const,
   } : undefined);
   if (!posting || Object.hasOwn(state.applications, posting.key)) return;
   const recovered: Application = {
@@ -225,10 +281,14 @@ export function cleanMailReview(raw: unknown): MailReview | undefined {
   if (!postings.every((posting): posting is Posting => Boolean(posting))) return;
   const outcome = rules.find(rule => rule.type === value.outcome)?.type;
   if (value.outcome !== undefined && !outcome) return;
+  const senderDomain = cleanText(value.senderDomain, 130);
+  const employer = cleanText(value.hiBobApplication?.employer, 180);
+  const title = cleanText(value.hiBobApplication?.title, 200);
   return {
     id: value.id, messageId: typeof value.messageId === 'string' ? normalizedId(value.messageId) : undefined,
     receivedAt, subject, evidence, postings, references: value.references,
-    senderDomain: cleanText(value.senderDomain, 130), outcome,
+    senderDomain, outcome,
+    hiBobApplication: outcome === 'Submission Confirmed' && senderDomain === 'hibob.com' && employer && title ? { employer, title } : undefined,
     channel: value.channel === 'LinkedIn Easy Apply' ? value.channel : undefined, interviewStartsAt: dateStamp(value.interviewStartsAt),
   };
 }
