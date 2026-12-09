@@ -8,6 +8,8 @@
     "nativeMessaging",
     "alarms"
   ],
+  "optional_permissions": ["scripting"],
+  "optional_host_permissions": ["https://*/*"],
   "background": {
     "service_worker": "background.js"
   },

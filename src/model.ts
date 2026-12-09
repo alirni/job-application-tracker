@@ -32,13 +32,37 @@ export function supportedUrl(value: string): URL | undefined {
   }
 }
 
+export function externalPostingAt(url: URL): Posting | undefined {
+  if (url.protocol !== 'https:' || url.username || url.password || url.port
+    || /(?:^|\.)linkedin\.com$/i.test(url.hostname)) return;
+  const path = url.pathname.replace(/\/$/, '');
+  const eightfold = /^\/careers\/(?:apply|job)$/i.test(path) ? url.searchParams.get('pid') : undefined;
+  const route = /^(\/(?:[a-z0-9_-]+\/){0,5}(?:jobs?|positions?|openings|vacancies)\/)([a-z0-9][\w-]{3,149})(?:\/(?:apply|application|confirmation|thank-you|thanks))?$/i.exec(path);
+  const jobId = eightfold && /^\d{6,25}$/.test(eightfold) ? eightfold : route?.[2];
+  if (!jobId || !/\d{4,}$|^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(jobId)) return;
+  const publicPath = eightfold ? '/careers/job/' + jobId : route![1] + jobId;
+  return {
+    key: 'external:' + url.hostname + publicPath, board: url.hostname,
+    jobId, url: url.origin + publicPath, provider: 'Unknown',
+  };
+}
+
+export function captureUrl(value: string): URL | undefined {
+  try {
+    const url = new URL(value);
+    if (providerAt(url) || externalPostingAt(url)) return url;
+  } catch {
+    return undefined;
+  }
+}
+
 export function postingProvider(posting: Posting): Provider {
   return posting.provider ?? 'Greenhouse';
 }
 
 export function postingAt(url: URL): Posting | undefined {
   const provider = providerAt(url);
-  if (!provider) return;
+  if (!provider) return externalPostingAt(url);
   const [board, segment, ...rest] = url.pathname.slice(1).replace(/\/$/, '').split('/');
   if (!board || !/^[\w.-]+$/.test(board)) return;
   const region = url.hostname.includes('.eu.') ? 'eu' : 'us';
@@ -70,6 +94,7 @@ export function applicationPage(url: URL): Posting | undefined {
     case 'Greenhouse': return [base, base + '/apply', base + '/application'].includes(path) ? posting : undefined;
     case 'Ashby': return path === base + '/application' ? posting : undefined;
     case 'Lever': return path === base + '/apply' ? posting : undefined;
+    case 'Unknown': return /\/(?:confirmation|thank-you|thanks)$/i.test(path) ? undefined : posting;
   }
 }
 
@@ -104,7 +129,7 @@ export interface Capture {
   postingSupport?: PostingSupport | null;
 }
 
-export type PostingDetails = Pick<Capture, 'location' | 'postingSupport'>;
+export type PostingDetails = Pick<Capture, 'employer' | 'title' | 'location' | 'postingSupport'>;
 
 export type CaptureMessage =
   | { type: 'submit'; capture: Capture; selectionId?: string }
@@ -168,7 +193,7 @@ export interface Pending {
 export const MAX_RECEIPT_AGE = 30 * 60 * 1000;
 
 export function matchesReceipt(
-  pending: Pending, app: Application, url: URL, now: number, referrer?: string,
+  pending: Pending, app: Application, url: URL, now: number, referrer?: string, documentId?: string,
 ): boolean {
   if (pending.origin !== url.origin || now - pending.lastAttempt > MAX_RECEIPT_AGE) return false;
   const provider = postingProvider(app.posting);
@@ -178,6 +203,13 @@ export function matchesReceipt(
     // Lever's public thank-you URL can also be opened directly.
     const previousPage = referrer && supportedUrl(referrer);
     return Boolean(previousPage && previousPage.origin === url.origin && applicationPage(previousPage)?.key === posting.key);
+  }
+  if (provider === 'Unknown') {
+    if (posting?.key !== app.posting.key) return false;
+    if (documentId && documentId === pending.documentId) return true;
+    const previousPage = referrer && captureUrl(referrer);
+    return Boolean(previousPage && /\/(?:confirmation|thank-you|thanks)\/?$/i.test(url.pathname)
+      && applicationPage(previousPage)?.key === app.posting.key);
   }
   if (posting) return posting.key === app.posting.key;
   if (provider !== 'Greenhouse') return false;

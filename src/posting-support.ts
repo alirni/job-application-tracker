@@ -1,5 +1,6 @@
-import { postingAt, postingProvider } from './model.ts';
+import { postingProvider } from './model.ts';
 import type { Posting, PostingSupport } from './model.ts';
+import { structuredJob } from './job-details.ts';
 
 const descriptionSelectors = {
   Greenhouse: '.job__description, #app_body #content',
@@ -23,32 +24,17 @@ function descriptionText(node: Node): string {
 }
 
 function structuredDescription(document: Document, posting: Posting): string {
-  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
-    let data: { '@type'?: unknown; description?: unknown; url?: unknown } | null;
-    try {
-      data = JSON.parse(script.textContent ?? '');
-    } catch {
-      continue;
-    }
-    if (data?.['@type'] !== 'JobPosting' || typeof data.description !== 'string') continue;
-    if (typeof data.url === 'string') {
-      try {
-        if (postingAt(new URL(data.url, document.URL))?.key !== posting.key) continue;
-      } catch {
-        continue;
-      }
-    }
-    const template = document.createElement('template');
-    template.innerHTML = data.description;
-    return descriptionText(template.content);
-  }
-  return '';
+  const description = structuredJob(document, posting)?.description;
+  if (typeof description !== 'string') return '';
+  const template = document.createElement('template');
+  template.innerHTML = description;
+  return descriptionText(template.content);
 }
 
 export function postingSupport(document: Document, posting: Posting): PostingSupport | null | undefined {
   const provider = postingProvider(posting);
-  if (provider === 'Unknown' || provider === 'LinkedIn' || provider === 'HiBob') return;
-  const description = Array.from(document.querySelectorAll(descriptionSelectors[provider]))
+  if (provider === 'LinkedIn' || provider === 'HiBob') return;
+  const description = Array.from(provider === 'Unknown' ? [] : document.querySelectorAll(descriptionSelectors[provider]))
     .filter(element => !element.closest(ignored)).map(descriptionText).join('\n').trim()
     || structuredDescription(document, posting).trim();
   if (!description) return;

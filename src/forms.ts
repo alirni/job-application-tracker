@@ -61,8 +61,10 @@ function uploadLabel(input: HTMLInputElement): string {
 }
 
 export function isResumeInput(input: HTMLInputElement): boolean {
+  if (input.type !== 'file') return false;
+  if (input.closest('.upload-resume-dropzone')) return true;
   const label = uploadLabel(input);
-  return input.type === 'file' && resumeLabel.test(label) && !coverLabel.test(label);
+  return resumeLabel.test(label) && !coverLabel.test(label);
 }
 
 const greenhouseResumeAttachment = '.file-upload[aria-labelledby="upload-label-resume"] .file-upload__filename';
@@ -120,16 +122,23 @@ export function parseSalary(raw: string, label: string): Salary {
 
 export function applicationScope(target: Element, provider: Provider): HTMLElement | undefined {
   if (provider === 'Ashby') return target.closest<HTMLElement>('#form[role="tabpanel"]') ?? undefined;
+  if (provider === 'Unknown') return target.closest<HTMLElement>('form, [role="form"]') ?? undefined;
   return target.closest<HTMLFormElement>('form') ?? undefined;
 }
+
+function buttonLabel(button: HTMLButtonElement | HTMLInputElement): string {
+  return text(button.getAttribute('aria-label') || (button.tagName === 'INPUT' ? (button as HTMLInputElement).value : button.textContent));
+}
+
+const explicitJobSubmission = /^(?:submit (?:my |your |the )?application|send (?:my |your |the )?application)$/i;
 
 export function clickedSubmission(target: Element, provider: Provider): HTMLElement | undefined {
   const button = target.closest<HTMLButtonElement | HTMLInputElement>('button, input[type="submit"]');
   if (!button || button.disabled) return;
   const explicitLeverSubmit = provider === 'Lever' && button.matches('#btn-submit, [data-qa="btn-submit"]');
-  if (button.type !== 'submit' && !explicitLeverSubmit) return;
-  const label = text(button.getAttribute('aria-label') || (button.tagName === 'INPUT' ? (button as HTMLInputElement).value : button.textContent));
-  if (/^(?:submit(?:\s+(?:my|your))?(?:\s+application)?|apply)$/i.test(label)) return applicationScope(button, provider);
+  const label = buttonLabel(button);
+  if (button.type !== 'submit' && !explicitLeverSubmit && !(provider === 'Unknown' && explicitJobSubmission.test(label))) return;
+  if (/^(?:submit(?:\s+(?:my|your))?(?:\s+application)?|apply|send (?:my |your |the )?application)$/i.test(label)) return applicationScope(button, provider);
 }
 
 export function postingLocation(document: Document, provider: Provider): string | undefined {
@@ -162,8 +171,10 @@ export function captureApplication(
     || text(companyTitle)
     || (companyMeta && !/^(?:greenhouse(?: software)?|ashby|lever)$/i.test(companyMeta) ? companyMeta : '');
   const pay = Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]), select, textarea'))
-    .map(field => ({ label: fieldLabel(field), value: text(field.value) }))
-    .filter(({ label, value }) => desiredPayLabel.test(label) && value && value.length <= 200);
+    .map(field => ({ field, label: fieldLabel(field) }))
+    .filter(({ label }) => desiredPayLabel.test(label))
+    .map(({ field, label }) => ({ label, value: text(field.value) }))
+    .filter(({ value }) => value && value.length <= 200);
   const coverLetter = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]'))
     .some(field => coverLabel.test(uploadLabel(field)) && Boolean(field.files?.length));
   return {
@@ -198,6 +209,13 @@ export function isApplicationForm(form: HTMLElement, provider: Provider = 'Green
     return form.matches('#form[role="tabpanel"]') && Boolean(form.querySelector('.ashby-application-form-submit-button, button[type="submit"]'));
   }
   if (provider === 'Lever') return form.matches('form#application-form');
+  if (provider === 'Unknown') {
+    if (form.querySelector('input[type="password"]')) return false;
+    const hasResume = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(isResumeInput);
+    return Array.from(form.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input[type="submit"]'))
+      .some(button => explicitJobSubmission.test(buttonLabel(button))
+        || (hasResume && button.type === 'submit' && /^(?:submit|apply)$/i.test(buttonLabel(button))));
+  }
   return form.matches('form#application-form')
     || Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(isResumeInput);
 }

@@ -1,6 +1,7 @@
 import { BACKUP_LIMIT, mergeBackup, parseBackup } from './backup.ts';
 import type { TrackerData } from './backup.ts';
-import { applicationPage, postingAt, supportedUrl } from './model.ts';
+import { applicationPage, captureUrl, postingAt, providerAt } from './model.ts';
+import { crossSiteEnabled } from './cross-site.ts';
 import { applyMail, cleanDelivery, emailOutcomeTypes, ingestMail, MAIL_ALARM, MAIL_BATCH, MAIL_HOST, mailState, recordManualSubmission, recoverApplication } from './mail.ts';
 import type { MailDelivery } from './mail.ts';
 import type { CaptureMessage, PostingDetails } from './model.ts';
@@ -303,12 +304,16 @@ chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sen
     });
     return true;
   }
-  const url = sender.url && supportedUrl(sender.url);
+  const url = sender.url && captureUrl(sender.url);
   const tab = sender.tab?.id;
   if (!url || tab === undefined || sender.frameId !== 0) return false;
   const context = { url, tab, documentId: sender.documentId };
   void serial(async () => {
     const now = Date.now();
+    if (!providerAt(url) && !await crossSiteEnabled()) {
+      await setTrackingBadge(fallbackBadge, tab);
+      return false;
+    }
     const capture = message as CaptureMessage;
     const sessionKey = postingSessionKey(tab);
     if (capture.type === 'tracking-ready') {
@@ -318,18 +323,23 @@ chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sen
     }
     if (capture.type === 'posting-details') {
       const posting = postingAt(url);
+      const employer = cleanText(capture.details?.employer, 180);
+      const title = cleanText(capture.details?.title, 200);
       const location = cleanText(capture.details?.location, 180);
       const postingSupport = cleanPostingSupport(capture.details?.postingSupport);
       if (!posting || url.pathname.replace(/\/$/, '').toLowerCase() !== new URL(posting.url).pathname.toLowerCase()
-        || (!location && postingSupport === undefined)) return false;
-      const cached: SessionPostingDetails = { key: posting.key, seenAt: now, details: { location, postingSupport } };
+        || (!employer && !title && !location && postingSupport === undefined)) return false;
+      const cached: SessionPostingDetails = { key: posting.key, seenAt: now, details: { employer, title, location, postingSupport } };
       await chrome.storage.session.set({ [sessionKey]: cached });
       return true;
     }
-    if (capture.type === 'submit' && capture.capture && (!capture.capture.location || capture.capture.postingSupport === undefined)) {
+    if (capture.type === 'submit' && capture.capture
+      && (!capture.capture.location || !capture.capture.title || !capture.capture.employer || capture.capture.postingSupport === undefined)) {
       const posting = applicationPage(url);
       const cached = (await chrome.storage.session.get(sessionKey))[sessionKey] as SessionPostingDetails | undefined;
       if (cached && posting?.key === cached.key && now - cached.seenAt <= POSTING_DETAILS_MAX_AGE) {
+        capture.capture.employer ||= cached.details.employer;
+        capture.capture.title ||= cached.details.title;
         capture.capture.location ||= cached.details.location;
         if (capture.capture.postingSupport === undefined) capture.capture.postingSupport = cached.details.postingSupport;
       }

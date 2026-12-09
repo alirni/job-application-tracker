@@ -1,7 +1,8 @@
 import { applicationScope, captureApplication, clickedSubmission, greenhouseResumeFilename, isApplicationForm, isGreenhouseResumeRemoval, isResumeInput, postingLocation, receiptText } from './forms.ts';
-import { applicationPage, postingAt, providerAt, sha256, supportedUrl } from './model.ts';
+import { applicationPage, captureUrl, postingAt, providerAt, sha256 } from './model.ts';
 import type { CaptureMessage, Provider } from './model.ts';
 import { postingSupport } from './posting-support.ts';
+import { externalJobDetails } from './job-details.ts';
 
 interface Selection {
   id: string;
@@ -14,9 +15,11 @@ const selections = new WeakMap<File, Selection>();
 const formSelections = new WeakMap<HTMLElement, Selection>();
 
 function hasAttachedFilename(form: HTMLElement, filename: string): boolean {
-  const uploadContainers = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]'))
+  const uploadContainers: (Element | null)[] = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]'))
     .filter(isResumeInput)
     .map(input => input.closest('.ashby-application-form-field-entry, .application-field') ?? input.parentElement);
+  const externalUpload = form.querySelector('.upload-resume-focus-target');
+  if (externalUpload) uploadContainers.push(externalUpload);
   return uploadContainers.some(container => Array.from(container?.querySelectorAll<HTMLElement>('span, div, p') ?? []).some(element =>
     element.children.length === 0 && element.textContent?.trim() === filename
     && !element.closest('[hidden], [aria-hidden="true"]'),
@@ -43,12 +46,12 @@ function send(message: CaptureMessage): Promise<boolean> {
 }
 
 function currentProvider(): Provider | undefined {
-  const url = supportedUrl(location.href);
-  return url && providerAt(url);
+  const url = captureUrl(location.href);
+  return url && (providerAt(url) ?? 'Unknown');
 }
 
 function recordAttempt(form: HTMLElement, provider: Provider) {
-  const url = supportedUrl(location.href);
+  const url = captureUrl(location.href);
   const posting = url && applicationPage(url);
   if (!posting || !isApplicationForm(form, provider)) return;
   const files = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]'))
@@ -65,6 +68,7 @@ function recordAttempt(form: HTMLElement, provider: Provider) {
     sha256: selection.hash,
   } : files.length === 0 && attached ? { filename: attached } : undefined;
   const capture = captureApplication(document, form, resume, provider);
+  if (provider === 'Unknown') Object.assign(capture, externalJobDetails(document, posting));
   capture.postingSupport = postingSupport(document, posting);
   const attempt = send({ type: 'submit', capture, selectionId: selection?.id });
   if (selection && !selection.hash) {
@@ -90,7 +94,10 @@ document.addEventListener('click', event => {
   if (!event.isTrusted || !(event.target instanceof Element)) return;
   const provider = currentProvider();
   if (!provider) return;
-  if (provider === 'Greenhouse' && isGreenhouseResumeRemoval(event.target)) {
+  const button = event.target.closest('button');
+  const externalResumeRemoval = provider === 'Unknown' && button?.closest('.upload-resume-focus-target')
+    && /\bremove\b/i.test(button.getAttribute('aria-label') ?? button.textContent ?? '');
+  if ((provider === 'Greenhouse' && isGreenhouseResumeRemoval(event.target)) || externalResumeRemoval) {
     const form = applicationScope(event.target, provider);
     if (form) formSelections.delete(form);
     return;
@@ -119,17 +126,17 @@ function scanReceipt() {
   const receiptKey = location.origin + location.pathname + ':' + evidence;
   if (receiptKey === lastReceipt) return;
   receiptInFlight = true;
-  void send({ type: 'receipt', evidence, referrer: provider === 'Lever' ? document.referrer : undefined }).then(accepted => {
+  void send({ type: 'receipt', evidence, referrer: provider === 'Lever' || provider === 'Unknown' ? document.referrer : undefined }).then(accepted => {
     if (accepted) lastReceipt = receiptKey;
   }).finally(() => { receiptInFlight = false; });
 }
 
 function scanPage() {
-  const url = supportedUrl(location.href);
+  const url = captureUrl(location.href);
   const posting = url && postingAt(url);
-  const provider = url && providerAt(url);
+  const provider = url && (providerAt(url) ?? 'Unknown');
   if (url && provider) {
-    const formSelector = provider === 'Ashby' ? '#form[role="tabpanel"]' : 'form';
+    const formSelector = provider === 'Ashby' ? '#form[role="tabpanel"]' : provider === 'Unknown' ? 'form, [role="form"]' : 'form';
     const ready = Boolean(applicationPage(url) && [...document.querySelectorAll<HTMLElement>(formSelector)]
       .some(form => !form.closest('[hidden], [aria-hidden="true"]') && isApplicationForm(form, provider)));
     const readiness = (url.origin + url.pathname) + ':' + ready;
@@ -139,9 +146,10 @@ function scanPage() {
     }
   }
   if (posting && provider && url.pathname.replace(/\/$/, '').toLowerCase() === new URL(posting.url).pathname.toLowerCase()) {
-    const details = { location: postingLocation(document, provider), postingSupport: postingSupport(document, posting) };
+    const job = provider === 'Unknown' ? externalJobDetails(document, posting) : { location: postingLocation(document, provider) };
+    const details = { ...job, postingSupport: postingSupport(document, posting) };
     const signature = JSON.stringify([posting.key, details]);
-    if ((details.location || details.postingSupport !== undefined) && signature !== lastPostingDetails) {
+    if ((details.location || details.title || details.employer || details.postingSupport !== undefined) && signature !== lastPostingDetails) {
       lastPostingDetails = signature;
       void send({ type: 'posting-details', details });
     }

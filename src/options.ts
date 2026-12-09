@@ -7,6 +7,7 @@ import type { Application } from './model.ts';
 import type { Settings } from './state.ts';
 import { emailOutcomeTypes } from './mail.ts';
 import type { MailReview } from './mail.ts';
+import { crossSiteEnabled, setCrossSiteEnabled } from './cross-site.ts';
 
 function get<K extends HTMLElement>(id: string): K {
   const element = document.getElementById(id);
@@ -480,6 +481,21 @@ submit(manualSubmission, 'manual-submission-feedback', async fields => {
   manualSubmittedAt.value = localDateTime();
   return 'Application recorded.';
 });
+const crossSiteToggle = get<HTMLButtonElement>('cross-site-toggle');
+let tracksOtherSites = false;
+async function renderCrossSite() {
+  tracksOtherSites = await crossSiteEnabled();
+  crossSiteToggle.textContent = tracksOtherSites ? 'Disable cross-site tracking' : 'Enable cross-site tracking';
+  crossSiteToggle.disabled = !chrome.permissions;
+}
+crossSiteToggle.addEventListener('click', () => {
+  void action('cross-site-feedback', async () => {
+    await setCrossSiteEnabled(!tracksOtherSites);
+    await renderCrossSite();
+    return tracksOtherSites ? 'Cross-site tracking is on. Reload any open job form to start tracking it.' : 'Cross-site tracking is off.';
+  }, crossSiteToggle);
+});
+void renderCrossSite().catch(() => content('cross-site-feedback', 'Could not check Chrome site access.'));
 const restoreForm = get<HTMLFormElement>('restore');
 submit(restoreForm, 'settings-feedback', async fields => {
   const file = fields.get('backup');

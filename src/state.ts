@@ -125,12 +125,12 @@ export function applyCapture(
   }
 
   if (message.type !== 'receipt' || typeof message.evidence !== 'string' || receiptStatement(message.evidence) !== message.evidence
-    || !matchesReceipt(previous, app, context.url, now, message.referrer)) return false;
+    || !matchesReceipt(previous, app, context.url, now, message.referrer, context.documentId)) return false;
   if (!app.confirmedAt) {
     app.confirmedAt = stamp;
     app.confirmedSelectionId = previous.selectionId;
     app.capture = previous.capture;
-    app.receipt = { url: context.url.origin + context.url.pathname, text: message.evidence };
+    app.receipt = { url: app.posting.provider === 'Unknown' ? app.posting.url : context.url.origin + context.url.pathname, text: message.evidence };
   }
   return true;
 }

@@ -1,4 +1,4 @@
-import { supportedUrl, MAX_RECEIPT_AGE } from './model.ts';
+import { captureUrl, MAX_RECEIPT_AGE } from './model.ts';
 import type { Application, HiringEvent } from './model.ts';
 import { addEvent, cleanCapture, cleanEvent, cleanMetadata, cleanText, dateStamp } from './state.ts';
 import type { Settings, TrackerState } from './state.ts';
@@ -61,7 +61,7 @@ function cleanApplication(raw: unknown): Application | undefined {
     || (confirmedAt && confirmedAt < attemptedAt) || !object(value.capture)) return;
 
   const rawReceipt = object(value.receipt);
-  const receiptUrl = typeof rawReceipt?.url === 'string' ? supportedUrl(rawReceipt.url) : undefined;
+  const receiptUrl = typeof rawReceipt?.url === 'string' ? captureUrl(rawReceipt.url) : undefined;
   const receiptText = cleanText(rawReceipt?.text, 800);
   const receipt = receiptUrl && receiptText ? { url: receiptUrl.origin + receiptUrl.pathname, text: receiptText } : undefined;
   if ((value.receipt !== undefined && !receipt) || (receipt && !confirmedAt)) return;
