@@ -108,7 +108,12 @@ document.addEventListener('click', event => {
 
 document.addEventListener('submit', event => {
   const provider = currentProvider();
-  if (provider && event.isTrusted && event.target instanceof HTMLFormElement) recordAttempt(event.target, provider);
+  if (!provider || !event.isTrusted || !(event.target instanceof HTMLFormElement)) return;
+  if (provider === 'Unknown') {
+    const button = (event as SubmitEvent).submitter;
+    if (!button || clickedSubmission(button, provider) !== event.target) return;
+  }
+  recordAttempt(event.target, provider);
 }, true);
 
 let lastReceipt = '';

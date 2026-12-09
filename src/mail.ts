@@ -1,4 +1,4 @@
-import { externalPostingAt, postingAt, supportedUrl } from './model.ts';
+import { externalPostingAt, hasExternalPostingId, postingAt, supportedUrl } from './model.ts';
 import type { Application, HiringEventType, Posting } from './model.ts';
 import { cleanText, dateStamp } from './state.ts';
 import type { TrackerState } from './state.ts';
@@ -49,7 +49,7 @@ const rules: { type: EmailOutcome; detail: string; pattern: RegExp }[] = [
   { type: 'Referral Reported', detail: 'The sender states that they referred the applicant.',
     pattern: /\b(?:I (?:have )?referred you|I(?:'ve| have) submitted (?:your|a) referral|I submitted your referral)\b/i },
   { type: 'Submission Confirmed', detail: 'The message explicitly acknowledges receipt of the application.',
-    pattern: /\b(?:thank you for (?:applying|submitting your application)|we (?:have )?(?:successfully )?received your application|your application (?:has been|was) (?:successfully )?(?:received|submitted)|^application received\b)/i },
+    pattern: /\b(?:thank you for (?:applying|submitting your application)|we(?: have|['’]ve)? (?:successfully )?received your application|your application (?:has been|was) (?:successfully )?(?:received|submitted)|^application received\b)/i },
   { type: 'Employer Replied', detail: 'The sender is following up regarding the application.',
     pattern: /\b(?:I(?:'m| am) (?:writing|reaching out) (?:to follow up )?(?:about|regarding) your application|we(?:'re| are) (?:writing|reaching out) (?:about|regarding) your application)\b/i },
 ];
@@ -251,6 +251,8 @@ export function recoverApplication(state: TrackerState, item: MailReview, compan
     key: 'email/' + item.id, board: 'Unknown', jobId: '', url: '', provider: item.hiBobApplication ? 'HiBob' as const : 'Unknown' as const,
   } : undefined);
   if (!posting || Object.hasOwn(state.applications, posting.key)) return;
+  // A careers slug can also be a navigation link. Require named receipt evidence before creating a new row from one.
+  if (posting.key.startsWith('external:') && !hasExternalPostingId(posting.jobId) && (!employer || !title)) return;
   const recovered: Application = {
     id: crypto.randomUUID(), posting, capture: { employer, title }, attemptedAt: item.receivedAt, captureOrigin: 'Email',
   };

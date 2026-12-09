@@ -32,15 +32,22 @@ export function supportedUrl(value: string): URL | undefined {
   }
 }
 
+export function hasExternalPostingId(value: string): boolean {
+  return /\d{4,}$|^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
+}
+
 export function externalPostingAt(url: URL): Posting | undefined {
   if (url.protocol !== 'https:' || url.username || url.password || url.port
     || /(?:^|\.)linkedin\.com$/i.test(url.hostname)) return;
   const path = url.pathname.replace(/\/$/, '');
-  const eightfold = /^\/careers\/(?:apply|job)$/i.test(path) ? url.searchParams.get('pid') : undefined;
-  const route = /^(\/(?:[a-z0-9_-]+\/){0,5}(?:jobs?|positions?|openings|vacancies)\/)([a-z0-9][\w-]{3,149})(?:\/(?:apply|application|confirmation|thank-you|thanks))?$/i.exec(path);
-  const jobId = eightfold && /^\d{6,25}$/.test(eightfold) ? eightfold : route?.[2];
-  if (!jobId || !/\d{4,}$|^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(jobId)) return;
-  const publicPath = eightfold ? '/careers/job/' + jobId : route![1] + jobId;
+  const pid = /^\/careers\/(?:apply|job)$/i.test(path) ? url.searchParams.get('pid') : null;
+  const route = /^(\/(?:[a-z0-9_-]+\/){0,5}(?:jobs?|careers|positions?|openings|vacancies)\/)([a-z0-9][\w-]{3,149})(?:\/(?:apply|application|confirmation|thank-you|thanks))?$/i.exec(path);
+  const canonicalPid = pid && /^\d{6,25}$/.test(pid) ? pid : undefined;
+  const jobId = canonicalPid ?? route?.[2];
+  const postingSlug = jobId && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/i.test(jobId)
+    && !/^(?:job-search|search-jobs|open-positions|view-jobs|all-jobs|current-openings|early-careers|privacy-policy|thank-you|sign-in|application-form|talent-community)$/i.test(jobId);
+  if (!jobId || (!postingSlug && !hasExternalPostingId(jobId))) return;
+  const publicPath = canonicalPid ? '/careers/job/' + jobId : route![1] + jobId;
   return {
     key: 'external:' + url.hostname + publicPath, board: url.hostname,
     jobId, url: url.origin + publicPath, provider: 'Unknown',
@@ -224,7 +231,7 @@ export async function sha256(file: Blob): Promise<string> {
 
 const receipts = [
   /^thank you for (?:applying|your application|submitting your application)\b/i,
-  /^(?:we (?:have )?received your application|your application (?:has been|was) (?:successfully )?(?:received|submitted)|application (?:submitted|received)|you have successfully submitted your application)\b/i,
+  /^(?:we(?: have|['’]ve)? received your application|your application (?:has been|was) (?:successfully )?(?:received|submitted)|application (?:submitted|received)|you have successfully submitted your application)\b/i,
 ];
 
 export function receiptStatement(value: string): string | undefined {

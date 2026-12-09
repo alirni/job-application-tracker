@@ -3,7 +3,7 @@ import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import { makeBackup, parseBackup } from '../src/backup.ts';
 import { applicationView } from '../src/dashboard.ts';
-import { clickedSubmission, isApplicationForm, isResumeInput } from '../src/forms.ts';
+import { clickedSubmission, isApplicationForm, isResumeInput, receiptText } from '../src/forms.ts';
 import { externalJobDetails } from '../src/job-details.ts';
 import { classifyMail, ingestMail, mailState } from '../src/mail.ts';
 import { applicationPage, captureUrl, postingAt } from '../src/model.ts';
@@ -42,6 +42,44 @@ test('recognizes a query-based careers form without treating other forms or sess
     assert.deepEqual(externalJobDetails(document, posting), {
       title: 'Frontend Engineer', employer: 'Example Telecom', location: 'Bucharest, Romania',
     });
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('recognizes a title-based multi-step careers form and confirms only after the final step', () => {
+  const url = new URL('https://careers.example.invalid/careers/senior-frontend-engineer/apply?utm_source=fixture');
+  const posting = applicationPage(url)!;
+  assert.equal(posting.url, 'https://careers.example.invalid/careers/senior-frontend-engineer');
+  assert.equal(postingAt(new URL(posting.url))?.key, posting.key);
+  assert.equal(captureUrl('https://careers.example.invalid/careers/job-search'), undefined);
+  const dom = new JSDOM(`
+    <meta property="og:site_name" content="Example Digital">
+    <main><h1>Apply for Senior Frontend Engineer</h1>
+      <form id="apply-form"><input type="email"><input type="file" name="cv">
+        <button type="submit" data-apply-next>Next: Questions</button>
+      </form>
+    </main>`, { url: url.href });
+  try {
+    const { document } = dom.window;
+    const form = document.querySelector('form')!;
+    assert.equal(isApplicationForm(form, 'Unknown'), true);
+    assert.equal(clickedSubmission(form.querySelector('button')!, 'Unknown'), undefined);
+    assert.equal(receiptText(document, 'Unknown'), undefined);
+    form.querySelector('button')!.outerHTML = '<button type="submit" data-apply-submit>Send</button>';
+    assert.equal(clickedSubmission(form.querySelector('button')!, 'Unknown'), form);
+    const capture = externalJobDetails(document, posting);
+    assert.equal(capture.employer, 'Example Digital');
+    assert.equal(capture.title, 'Senior Frontend Engineer');
+    const state = emptyState();
+    const context = { url, tab: 1, documentId: 'same-form' };
+    assert.equal(applyCapture(state, { type: 'submit', capture }, context, start), true);
+    form.outerHTML = '<h2 data-success-heading>Thanks!</h2><p>We\'ve received your application for Senior Frontend Engineer. We\'ve sent a confirmation.</p>';
+    const evidence = receiptText(document, 'Unknown');
+    assert.equal(evidence, "We've received your application");
+    assert.equal(applyCapture(state, { type: 'receipt', evidence: evidence! }, context, start + 1000), true);
+    const [app] = Object.values(state.applications);
+    assert.equal(applicationView(app, settings).stage, 'Submitted');
   } finally {
     dom.window.close();
   }

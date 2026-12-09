@@ -49,6 +49,8 @@ export function externalJobDetails(document: Document, posting: Posting): Pick<C
     return parts.some(Boolean) ? [parts.filter(Boolean).join(', ')] : [];
   });
   const heading = label(document.querySelector('main h1, h1')?.textContent);
-  const title = label(data?.title) ?? (heading && !/^(?:apply|apply now|careers|job application|single position)$/i.test(heading) ? heading : undefined);
-  return { title, employer: label(data?.hiringOrganization?.name), location: places.length ? places.join(' / ') : undefined };
+  const title = label(data?.title) ?? (heading && !/^(?:apply|apply now|careers|job application|single position)$/i.test(heading)
+    ? heading.replace(/^apply(?:\s+(?:for|to)\s+|:\s*)/i, '') : undefined);
+  const siteName = document.querySelector('meta[property="og:site_name"]')?.getAttribute('content');
+  return { title, employer: label(data?.hiringOrganization?.name) ?? label(siteName), location: places.length ? places.join(' / ') : undefined };
 }

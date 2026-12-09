@@ -8,7 +8,7 @@ import type { Application } from '../src/model.ts';
 const optionsUrl = 'chrome-extension://synthetic/options.html';
 const id = 'synthetic';
 
-async function background(apiAvailable: boolean) {
+async function background(apiAvailable: boolean, siteAccess = false) {
   let listener: (message: object, sender: object, reply: (result: Reply) => void) => void = () => {
     throw new Error('Background listener did not register.');
   };
@@ -16,11 +16,13 @@ async function background(apiAvailable: boolean) {
     ok: boolean;
     error?: string;
     accepted?: boolean;
+    enabled?: boolean;
     applications?: Record<string, Application>;
     settings?: { mailEnabled?: boolean };
   }
   const hostCalls: string[] = [];
   const badgeTexts = new Map<number | undefined, string>();
+  const scripts = new Set<string>();
   const schedule = new Set<string>();
   let store: Record<string, unknown> = {};
   const session: Record<string, unknown> = {};
@@ -38,6 +40,15 @@ async function background(apiAvailable: boolean) {
     action: {
       onClicked: { addListener() {} },
       setBadgeText: async ({ tabId, text }: { tabId?: number; text: string }) => { badgeTexts.set(tabId, text); },
+    },
+    permissions: {
+      contains: async () => siteAccess,
+      remove: async () => { siteAccess = false; return true; },
+    },
+    scripting: {
+      getRegisteredContentScripts: async () => [...scripts].map(id => ({ id })),
+      registerContentScripts: async (items: { id: string }[]) => { for (const { id } of items) scripts.add(id); },
+      unregisterContentScripts: async () => { scripts.clear(); },
     },
     tabs: { onRemoved: { addListener() {} } },
     alarms: {
@@ -101,6 +112,20 @@ test('reports direct capture readiness per tab and preserves the email fallback 
   assert.equal(worker.badgeTexts.get(8), '✓');
   assert.equal((await worker.send({ type: 'tracking-ready', ready: false }, form, 8)).accepted, true);
   assert.equal(worker.badgeTexts.get(8), '!');
+});
+
+test('restores cross-site registration after reload only when the optional permission is granted', async () => {
+  const form = 'https://careers.example.invalid/careers/senior-frontend-engineer/apply';
+  const capture = { type: 'tracking-ready', ready: true };
+  const allowed = await background(true, true);
+  assert.equal((await allowed.send({ type: 'cross-site-status' })).enabled, true);
+  assert.equal((await allowed.send(capture, form, 13)).accepted, true);
+  assert.equal(allowed.badgeTexts.get(13), '✓');
+  assert.equal((await allowed.send({ type: 'set-cross-site', enabled: false })).ok, true);
+  assert.equal((await allowed.send(capture, form, 13)).accepted, false);
+  const denied = await background(true);
+  assert.equal((await denied.send({ type: 'cross-site-status' })).enabled, false);
+  assert.equal((await denied.send(capture, form, 13)).accepted, false);
 });
 
 test('explains how to recover if the running Chrome context has no native API', async () => {

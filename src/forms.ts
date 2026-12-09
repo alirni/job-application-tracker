@@ -131,13 +131,19 @@ function buttonLabel(button: HTMLButtonElement | HTMLInputElement): string {
 }
 
 const explicitJobSubmission = /^(?:submit (?:my |your |the )?application|send (?:my |your |the )?application)$/i;
+const journeySubmit = /^(?:submit|apply|send)$/i;
 
 export function clickedSubmission(target: Element, provider: Provider): HTMLElement | undefined {
   const button = target.closest<HTMLButtonElement | HTMLInputElement>('button, input[type="submit"]');
   if (!button || button.disabled) return;
+  if (provider === 'Unknown' && button.matches('[data-apply-next]')) return;
+  if (provider === 'Unknown' && button.type === 'submit' && button.matches('[data-apply-submit]')) {
+    return applicationScope(button, provider);
+  }
   const explicitLeverSubmit = provider === 'Lever' && button.matches('#btn-submit, [data-qa="btn-submit"]');
   const label = buttonLabel(button);
   if (button.type !== 'submit' && !explicitLeverSubmit && !(provider === 'Unknown' && explicitJobSubmission.test(label))) return;
+  if (provider === 'Unknown' && journeySubmit.test(label)) return applicationScope(button, provider);
   if (/^(?:submit(?:\s+(?:my|your))?(?:\s+application)?|apply|send (?:my |your |the )?application)$/i.test(label)) return applicationScope(button, provider);
 }
 
@@ -191,7 +197,9 @@ export function captureApplication(
 export function receiptText(document: Document, provider: Provider = 'Greenhouse'): string | undefined {
   const panel = provider === 'Ashby' ? document.querySelector('#form[role="tabpanel"]') : null;
   const scope = panel ?? document;
-  const candidates = scope.querySelectorAll<HTMLElement>('h1, h2, h3, [role="status"], .application-confirmation, #application_confirmation');
+  const candidates = scope.querySelectorAll<HTMLElement>(
+    'h1, h2, h3, [role="status"], .application-confirmation, #application_confirmation, [data-success-heading] + p',
+  );
   for (const element of candidates) {
     if (element.closest('form, [hidden], [aria-hidden="true"]')) continue;
     const style = document.defaultView?.getComputedStyle(element);
@@ -214,7 +222,9 @@ export function isApplicationForm(form: HTMLElement, provider: Provider = 'Green
     const hasResume = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(isResumeInput);
     return Array.from(form.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input[type="submit"]'))
       .some(button => explicitJobSubmission.test(buttonLabel(button))
-        || (hasResume && button.type === 'submit' && /^(?:submit|apply)$/i.test(buttonLabel(button))));
+        || (hasResume && button.type === 'submit'
+          && (button.matches('[data-apply-next], [data-apply-submit]') || journeySubmit.test(buttonLabel(button))
+            || /^(?:next|continue)(?:\s*[:–—-]|$)/i.test(buttonLabel(button)))));
   }
   return form.matches('form#application-form')
     || Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(isResumeInput);

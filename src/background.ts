@@ -1,7 +1,7 @@
 import { BACKUP_LIMIT, mergeBackup, parseBackup } from './backup.ts';
 import type { TrackerData } from './backup.ts';
 import { applicationPage, captureUrl, postingAt, providerAt } from './model.ts';
-import { crossSiteEnabled } from './cross-site.ts';
+import { disableCrossSiteTracking, ensureCrossSiteRegistration } from './cross-site.ts';
 import { applyMail, cleanDelivery, emailOutcomeTypes, ingestMail, MAIL_ALARM, MAIL_BATCH, MAIL_HOST, mailState, recordManualSubmission, recoverApplication } from './mail.ts';
 import type { MailDelivery } from './mail.ts';
 import type { CaptureMessage, PostingDetails } from './model.ts';
@@ -170,8 +170,11 @@ async function restartMail() {
 }
 chrome.runtime.onStartup.addListener(() => { void restartMail().catch(() => undefined); });
 void restartMail().catch(() => undefined);
+void ensureCrossSiteRegistration().catch(() => undefined);
 
 type PageMessage = { type: 'read' }
+  | { type: 'cross-site-status' }
+  | { type: 'set-cross-site'; enabled: boolean }
   | { type: 'record-submission'; employer: unknown; title: unknown; url: unknown; submittedAt: unknown }
   | { type: 'register-resume'; sha256: string; version: string }
   | { type: 'edit-application'; key: string; metadata: unknown }
@@ -185,6 +188,15 @@ type PageMessage = { type: 'read' }
   | { type: 'resolve-mail'; id: string; key: string; outcome: string; interviewStartsAt?: string };
 
 async function handlePage(message: PageMessage) {
+  if (message.type === 'cross-site-status') return { ok: true, enabled: await ensureCrossSiteRegistration() };
+  if (message.type === 'set-cross-site') {
+    if (message.enabled) {
+      if (!await ensureCrossSiteRegistration()) throw new Error('Chrome has not granted cross-site tracking access.');
+    } else {
+      await disableCrossSiteTracking();
+    }
+    return { ok: true };
+  }
   if (message.type === 'check-mail') return { ok: true, count: await refreshMail() };
   if (message.type === 'set-mail') {
     if (message.enabled === true) await bridge({ type: 'ping' });
@@ -310,7 +322,7 @@ chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sen
   const context = { url, tab, documentId: sender.documentId };
   void serial(async () => {
     const now = Date.now();
-    if (!providerAt(url) && !await crossSiteEnabled()) {
+    if (!providerAt(url) && !await ensureCrossSiteRegistration()) {
       await setTrackingBadge(fallbackBadge, tab);
       return false;
     }
