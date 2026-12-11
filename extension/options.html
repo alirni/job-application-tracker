@@ -18,31 +18,31 @@
         <a href="#dashboard">Dashboard</a>
         <a href="#applications">Applications</a>
         <a href="#email">Email review</a>
-        <a href="#settings">Backups &amp; settings</a>
+        <button type="button" id="open-settings" class="secondary" aria-haspopup="dialog" aria-controls="settings">Settings</button>
       </nav>
     </header>
 
     <p id="load-error" class="error" role="status" hidden></p>
 
     <section id="dashboard" aria-labelledby="dashboard-heading" class="panel">
-      <div class="section-heading">
+      <div class="section-heading dashboard-heading">
         <h2 id="dashboard-heading">Dashboard</h2>
-        <label class="inline-field" for="recent-days">Recent window
-          <input id="recent-days" type="number" value="14" min="1" max="365" step="1"> days
-        </label>
+        <button type="button" id="toggle-filters" class="secondary" aria-expanded="false" aria-controls="dashboard-filters">Filters</button>
       </div>
-      <form id="filters" class="filters">
-        <label>Hiring platform<select name="provider"><option value="">All platforms</option></select></label>
-        <label>Application channel<select name="channel"><option value="">All channels</option></select></label>
-        <label>Resume version<select name="version"><option value="">All versions</option></select></label>
-        <label>Country<select name="country"><option value="">All countries</option></select></label>
-        <label>Work permit support<select name="permit"><option value="">Any support</option></select></label>
-        <label>Support source<select name="source"><option value="">All sources</option></select></label>
-        <label>Referral status<select name="referral"><option value="">All statuses</option></select></label>
-        <label>Submitted from<input type="date" name="from"></label>
-        <label>Submitted through<input type="date" name="through"></label>
-        <button type="reset" class="secondary">Clear filters</button>
-      </form>
+      <div id="dashboard-filters" hidden>
+        <form id="filters" class="filters" aria-label="Dashboard filters">
+          <label>Hiring platform<select name="provider"><option value="">All platforms</option></select></label>
+          <label>Application channel<select name="channel"><option value="">All channels</option></select></label>
+          <label>Resume version<select name="version"><option value="">All versions</option></select></label>
+          <label>Country<select name="country"><option value="">All countries</option></select></label>
+          <label>Work permit support<select name="permit"><option value="">Any support</option></select></label>
+          <label>Support source<select name="source"><option value="">All sources</option></select></label>
+          <label>Referral status<select name="referral"><option value="">All statuses</option></select></label>
+          <label>Submitted from<input type="date" name="from"></label>
+          <label>Submitted through<input type="date" name="through"></label>
+          <button type="reset" class="secondary">Clear filters</button>
+        </form>
+      </div>
       <p id="filter-error" role="status" class="error" hidden></p>
       <dl class="metrics" aria-label="Application outcomes">
         <div><dt>Confirmed applications</dt><dd id="confirmed">—</dd></div>
@@ -53,16 +53,16 @@
         <div><dt>Recent confirmed</dt><dd id="recent">—</dd></div>
       </dl>
       <p class="muted" id="pending"></p>
-      <div class="cohort">
-        <div>
-          <h3>Resume 8.0 with documented work permit support</h3>
-          <p>Uses the other filters above with version 8.0 and documented support fixed.</p>
+      <section class="resume-performance" aria-labelledby="resume-performance-heading">
+        <h3 id="resume-performance-heading">Interview invitations by resume version</h3>
+        <p id="resume-performance-empty" class="muted" role="status" hidden>No confirmed applications match the current filters.</p>
+        <div id="resume-performance-table" class="table-wrap" hidden>
+          <table aria-labelledby="resume-performance-heading">
+            <thead><tr><th scope="col">Version</th><th scope="col">Confirmed</th><th scope="col">Invited</th><th scope="col">Invite rate</th></tr></thead>
+            <tbody id="resume-performance-rows"></tbody>
+          </table>
         </div>
-        <div class="cohort-number">
-          <strong id="cohort-invites">—</strong>
-          <span id="cohort-rate"></span>
-        </div>
-      </div>
+      </section>
     </section>
 
     <section id="applications" class="panel" aria-labelledby="applications-heading">
@@ -91,7 +91,7 @@
       <p id="empty" class="empty" hidden></p>
       <div id="table-wrap" class="table-wrap" hidden>
         <table>
-          <thead><tr><th scope="col">Employer and role</th><th scope="col">Submitted</th><th scope="col">Country</th><th scope="col">Resume</th><th scope="col">Latest stage</th></tr></thead>
+          <thead><tr><th scope="col">Employer and role</th><th scope="col">Application date</th><th scope="col">Country</th><th scope="col">Resume</th><th scope="col">Latest stage</th></tr></thead>
           <tbody id="application-rows"></tbody>
         </table>
       </div>
@@ -110,42 +110,52 @@
       <div id="mail-queue" class="mail-list"></div>
     </section>
 
-    <section id="settings" class="panel" aria-labelledby="settings-heading">
-      <h2 id="settings-heading">Backups &amp; settings</h2>
-      <div>
-        <h3>Automatic tracking on more sites</h3>
-        <p>Chrome asks for HTTPS site access once. The tracker runs on eligible job pages and saves application fields locally.</p>
-        <button type="button" id="cross-site-toggle" class="secondary" disabled>Enable cross-site tracking</button>
-        <p id="cross-site-feedback" role="status"></p>
-      </div>
-      <div class="settings-grid">
-        <div>
-          <h3>Backup and export</h3>
-          <p>Removing the extension clears local data. Save a JSON backup to restore applications, events, and registered resumes.</p>
-          <div class="actions">
-            <button type="button" id="backup" class="secondary">Download JSON backup</button>
-            <button type="button" id="applications-csv" class="secondary">Applications CSV</button>
-            <button type="button" id="events-csv" class="secondary">Events CSV</button>
-          </div>
-          <form id="restore" class="stack">
-            <label>Restore backup<input name="backup" type="file" accept=".json,application/json" required></label>
-            <button type="submit" class="secondary">Merge backup</button>
-          </form>
-        </div>
-        <div>
-          <h3>Resume versions</h3>
-          <p>Register a file once so the tracker can recognize the exact version. Only its fingerprint and version are saved.</p>
-          <form id="resume" class="stack">
-            <label>Version<input name="version" type="text" required maxlength="40" placeholder="8.0"></label>
-            <label>Resume file<input name="file" type="file" required></label>
-            <button type="submit">Register version</button>
-          </form>
-          <p id="registered" class="muted"></p>
-        </div>
-      </div>
-      <p id="settings-feedback" role="status"></p>
-    </section>
   </main>
+
+  <dialog id="settings" aria-labelledby="settings-heading">
+    <div class="dialog-header settings-heading">
+      <div>
+        <h2 id="settings-heading">Backups &amp; settings</h2>
+        <p id="extension-version" class="muted"></p>
+      </div>
+      <form method="dialog"><button type="submit" class="secondary" autofocus aria-label="Close settings">Close</button></form>
+    </div>
+    <label class="inline-field" for="recent-days">Recent application window
+      <input id="recent-days" type="number" value="14" min="1" max="365" step="1"> days
+    </label>
+    <div>
+      <h3>Automatic tracking on more sites</h3>
+      <p>Chrome asks for HTTPS site access once. The tracker runs on eligible job pages and saves application fields locally.</p>
+      <button type="button" id="cross-site-toggle" class="secondary" disabled>Enable cross-site tracking</button>
+      <p id="cross-site-feedback" role="status"></p>
+    </div>
+    <div class="settings-grid">
+      <div>
+        <h3>Backup and export</h3>
+        <p>Removing the extension clears local data. Save a JSON backup to restore applications, events, and registered resumes.</p>
+        <div class="actions">
+          <button type="button" id="backup" class="secondary">Download JSON backup</button>
+          <button type="button" id="applications-csv" class="secondary">Applications CSV</button>
+          <button type="button" id="events-csv" class="secondary">Events CSV</button>
+        </div>
+        <form id="restore" class="stack">
+          <label>Restore backup<input name="backup" type="file" accept=".json,application/json" required></label>
+          <button type="submit" class="secondary">Merge backup</button>
+        </form>
+      </div>
+      <div>
+        <h3>Resume versions</h3>
+        <p>Register a file once so the tracker can recognize the exact version. Only its fingerprint and version are saved.</p>
+        <form id="resume" class="stack">
+          <label>Version<input name="version" type="text" required maxlength="40" placeholder="8.0"></label>
+          <label>Resume file<input name="file" type="file" required></label>
+          <button type="submit">Register version</button>
+        </form>
+        <p id="registered" class="muted"></p>
+      </div>
+    </div>
+    <p id="settings-feedback" role="status"></p>
+  </dialog>
 
   <dialog id="details" aria-labelledby="detail-title">
     <div class="dialog-header">

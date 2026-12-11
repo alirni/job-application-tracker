@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { exportCsv, makeBackup, mergeBackup, parseBackup } from '../src/backup.ts';
 import type { TrackerData } from '../src/backup.ts';
-import { applicationView, dashboard, timeline } from '../src/dashboard.ts';
+import { applicationView, dashboard, documentedSupport, timeline } from '../src/dashboard.ts';
 import type { Application, HiringEventType } from '../src/model.ts';
 import { addEvent, cleanEvent, cleanMetadata, emptyState } from '../src/state.ts';
 
@@ -53,11 +53,11 @@ test('counts an invitation once and retains it after rejection', () => {
     confirmed: 3, invited: 1, rate: 1 / 3, pending: 1, rejectedBeforeInterview: 1,
     noResponse: 1, recent: 3, medianReplyDays: 2, timed: 2,
   });
-  assert.equal(result.documented.confirmed, 1);
-  assert.equal(result.documented.invited, 1);
-  assert.equal(result.documented.rate, 1);
+  assert.deepEqual(result.versions, [{ version: '8.0', confirmed: 3, invited: 1, rate: 1 / 3 }]);
+  assert.deepEqual(dashboard(views, { permit: documentedSupport }).versions,
+    [{ version: '8.0', confirmed: 1, invited: 1, rate: 1 }]);
   assert.equal(views[0].stage, 'Rejected');
-  assert.equal(dashboard(views, { version: '7.0' }, 14, now.getTime()).documented.confirmed, 1);
+  assert.equal(dashboard(views, { version: '7.0' }, 14, now.getTime()).versions.length, 0);
   const bounded = dashboard(views, { country: 'Germany', from: Date.parse(start) }, 2, now.getTime());
   assert.equal(bounded.overall.confirmed, 2);
   assert.equal(bounded.overall.pending, 1);
@@ -111,13 +111,16 @@ test('renders the local dashboard and opens the retained application history', a
   Object.assign(data.state.applications['eu/example/3'], { captureOrigin: 'Email', channel: 'LinkedIn Easy Apply' });
   Object.assign(data.state.applications['eu/example/4'], { captureOrigin: 'Email' });
   data.settings.resumeHashes['b'.repeat(64)] = '8.3';
+  data.state.applications['eu/example/4'].capture.resume!.sha256 = 'b'.repeat(64);
   const output = await build({ entryPoints: ['src/options.ts'], bundle: true, write: false, format: 'iife' });
   const markup = await readFile('extension/options.html', 'utf8');
+  const manifest = JSON.parse(await readFile('extension/manifest.json', 'utf8')) as { version: string };
+  const versionLabel = `Version ${manifest.version}`;
   const browser = new JSDOM(markup, {
     url: 'https://extension.test/options.html', runScripts: 'outside-only',
     beforeParse(window) {
       Object.assign(window, { chrome: {
-        runtime: { sendMessage: async (message: { type: string; key?: string; metadata?: unknown }) => {
+        runtime: { getManifest: () => manifest, sendMessage: async (message: { type: string; key?: string; metadata?: unknown }) => {
           if (message.type === 'edit-application' && message.key) {
             data.state.applications[message.key].metadata = cleanMetadata(message.metadata);
             return { ok: true };
@@ -134,32 +137,73 @@ test('renders the local dashboard and opens the retained application history', a
     browser.window.eval(output.outputFiles[0].text);
     await new Promise<void>(resolve => setImmediate(resolve));
     const { document } = browser.window;
+    const settings = document.querySelector<HTMLDialogElement>('#settings')!;
+    const settingsButton = document.querySelector<HTMLButtonElement>('#open-settings')!;
+    assert.equal(settings.open, false);
+    settingsButton.click();
+    assert.equal(settings.open, true);
+    assert.equal(settings.querySelector('#extension-version')?.textContent, versionLabel);
+    assert.equal(settings.querySelector('form[method="dialog"] button')?.getAttribute('aria-label'), 'Close settings');
+    settings.open = false;
+    settings.dispatchEvent(new browser.window.Event('close'));
+    assert.equal(document.activeElement, settingsButton);
+
+    const filters = document.getElementById('dashboard-filters')!;
+    const filtersButton = document.querySelector<HTMLButtonElement>('#toggle-filters')!;
+    assert.equal(filters.hidden, true);
+    assert.equal(filtersButton.getAttribute('aria-expanded'), 'false');
+    filtersButton.click();
+    assert.equal(filters.hidden, false);
+    assert.equal(filtersButton.getAttribute('aria-expanded'), 'true');
     assert.equal(document.getElementById('confirmed')?.textContent, '3');
-    assert.equal(document.getElementById('cohort-invites')?.textContent, '1 of 1 invited');
+    const stats = () => Array.from(document.querySelectorAll('#resume-performance-rows tr'), row =>
+      Array.from(row.children, cell => cell.textContent));
+    assert.deepEqual(stats(), [['8.3', '1', '0', '0%'], ['8.0', '2', '1', '50%']]);
     assert.equal(document.querySelectorAll('#application-rows tr').length, 4);
     document.querySelector<HTMLButtonElement>('.row-button')?.click();
     assert.ok((document.getElementById('details') as HTMLDialogElement).open);
     assert.match(document.getElementById('history')?.textContent ?? '', /Interview Invited.*Rejected/);
 
     const channel = document.querySelector<HTMLSelectElement>('select[name="channel"]')!;
-    for (const [value, count, cohort] of [
-      ['LinkedIn Easy Apply', 1, '0 of 0 invited'],
-      ['Unknown', 1, '0 of 0 invited'],
-      ['Employer Site', 2, '1 of 1 invited'],
-      ['', 4, '1 of 1 invited'],
+    for (const [value, count, breakdown] of [
+      ['LinkedIn Easy Apply', 1, [['8.0', '1', '0', '0%']]],
+      ['Unknown', 1, [['8.3', '1', '0', '0%']]],
+      ['Employer Site', 2, [['8.0', '1', '1', '100%']]],
+      ['', 4, [['8.3', '1', '0', '0%'], ['8.0', '2', '1', '50%']]],
     ] as const) {
       channel.value = value;
       channel.dispatchEvent(new browser.window.Event('input', { bubbles: true }));
       assert.equal(document.querySelectorAll('#application-rows tr').length, count);
-      assert.equal(document.getElementById('cohort-invites')?.textContent, cohort);
+      assert.deepEqual(stats(), breakdown);
     }
+
+    const version = document.querySelector<HTMLSelectElement>('select[name="version"]')!;
+    const permit = document.querySelector<HTMLSelectElement>('select[name="permit"]')!;
+    const change = (select: HTMLSelectElement, value: string) => {
+      select.value = value;
+      select.dispatchEvent(new browser.window.Event('input', { bubbles: true }));
+    };
+    change(version, '8.3');
+    assert.deepEqual(stats(), [['8.3', '1', '0', '0%']]);
+    filtersButton.click();
+    assert.equal(filters.hidden, true);
+    assert.equal(filtersButton.textContent, 'Filters (1)');
+    assert.deepEqual(stats(), [['8.3', '1', '0', '0%']]);
+    filtersButton.click();
+    assert.equal(version.value, '8.3');
+    change(permit, documentedSupport);
+    assert.equal(stats().length, 0);
+    assert.equal(document.getElementById('resume-performance-empty')?.hidden, false);
+    change(version, '');
+    assert.deepEqual(stats(), [['8.0', '1', '1', '100%']]);
+    change(permit, '');
 
     const correction = document.querySelector<HTMLSelectElement>('select[name="resumeVersionOverride"]')!;
     correction.value = '8.3';
     correction.form!.dispatchEvent(new browser.window.Event('submit', { cancelable: true }));
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.match(document.getElementById('detail-facts')?.textContent ?? '', /8\.3, manually selected/);
-    assert.equal(document.getElementById('cohort-invites')?.textContent, '0 of 0 invited');
+    assert.deepEqual(stats(), [['8.3', '2', '1', '50%'], ['8.0', '1', '0', '0%']]);
     const restored = parseBackup(JSON.parse(JSON.stringify(makeBackup(data))));
     assert.equal(restored.applications.find(app => app.posting.jobId === '1')?.metadata?.resumeVersionOverride, '8.3');
   } finally {

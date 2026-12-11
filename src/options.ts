@@ -1,4 +1,4 @@
-import { applicationView, channels, dashboard, timeline } from './dashboard.ts';
+import { applicationView, channels, dashboard, documentedSupport, timeline } from './dashboard.ts';
 import type { ApplicationView, Filters } from './dashboard.ts';
 import { BACKUP_LIMIT, exportCsv, makeBackup } from './backup.ts';
 import type { TrackerData } from './backup.ts';
@@ -16,6 +16,10 @@ function get<K extends HTMLElement>(id: string): K {
 }
 
 const filtersForm = get<HTMLFormElement>('filters');
+const filtersToggle = get<HTMLButtonElement>('toggle-filters');
+const filtersPanel = get('dashboard-filters');
+const settingsButton = get<HTMLButtonElement>('open-settings');
+const settingsDialog = get<HTMLDialogElement>('settings');
 const details = get<HTMLDialogElement>('details');
 const eventForm = get<HTMLFormElement>('event');
 const metadataForm = get<HTMLFormElement>('metadata');
@@ -87,12 +91,14 @@ function metricRate(confirmed: number, rate: number | undefined) {
 
 function render() {
   const filters = currentFilters();
+  const activeFilters = [...new FormData(filtersForm).values()].filter(Boolean).length;
+  filtersToggle.textContent = activeFilters ? `Filters (${countFormat.format(activeFilters)})` : 'Filters';
   const recentInput = get<HTMLInputElement>('recent-days');
   const recentDays = recentInput.validity.valid && recentInput.valueAsNumber >= 1 ? recentInput.valueAsNumber : 14;
   const invalidDates = filters.from !== undefined && filters.through !== undefined && filters.from >= filters.through;
   get('filter-error').hidden = !invalidDates;
   content('filter-error', invalidDates ? 'Submitted from must be on or before Submitted through.' : '');
-  const { overall, documented, selected } = dashboard(views, filters, recentDays);
+  const { overall, versions, selected } = dashboard(views, filters, recentDays);
   content('confirmed', overall.confirmed);
   content('invites', overall.invited);
   content('invite-rate', metricRate(overall.confirmed, overall.rate));
@@ -102,8 +108,19 @@ function render() {
   content('reply', overall.medianReplyDays === undefined ? '—' : `${oneDecimal.format(overall.medianReplyDays)} days`);
   content('timed', `${countFormat.format(overall.timed)} timed responses`);
   content('pending', `${countFormat.format(overall.pending)} pending confirmation across all dates`);
-  content('cohort-invites', `${countFormat.format(documented.invited)} of ${countFormat.format(documented.confirmed)} invited`);
-  content('cohort-rate', documented.rate === undefined ? 'No confirmed applications' : percent.format(documented.rate));
+  get('resume-performance-rows').replaceChildren(...versions.map(({ version, invited, confirmed, rate }) => {
+    const row = document.createElement('tr');
+    const label = document.createElement('th');
+    label.scope = 'row';
+    label.textContent = version;
+    row.append(label);
+    for (const value of [countFormat.format(confirmed), countFormat.format(invited), percent.format(rate)]) {
+      row.insertCell().textContent = value;
+    }
+    return row;
+  }));
+  get('resume-performance-table').hidden = versions.length === 0;
+  get('resume-performance-empty').hidden = versions.length > 0;
 
   const search = get<HTMLInputElement>('search').value.trim().toLocaleLowerCase();
   const matching = selected.filter(view => !search || [view.employer, view.title, view.location, view.app.posting.jobId]
@@ -120,7 +137,8 @@ function render() {
     const company = document.createElement('small');
     company.textContent = `${view.employer} · ${view.provider}`;
     job.append(link, company);
-    for (const value of [shownDate(view.submitted), view.country, view.version, view.stage]) {
+    for (const value of [view.submitted ? shownDate(view.submitted) : shownDate(view.app.attemptedAt) + ' (attempt)',
+      view.country, view.version !== 'Unknown' ? view.version : view.app.capture.resume?.filename ?? 'Unknown', view.stage]) {
       row.insertCell().textContent = value;
     }
     return row;
@@ -143,9 +161,12 @@ function renderDetails(key: string, editing = false) {
   postingLink.hidden = !app.posting.url;
   if (app.posting.url) postingLink.href = app.posting.url;
   else postingLink.removeAttribute('href');
-  const resumeVersion = app.metadata?.resumeVersionOverride ? `${view.version}, manually selected` : view.version;
+  const resume = app.capture.resume;
+  const resumeVersion = app.metadata?.resumeVersionOverride ? `${view.version}, manually selected`
+    : view.version !== 'Unknown' ? view.version : resume?.sha256 ? 'Version not registered'
+    : resume ? 'File fingerprint unavailable' : 'No résumé observed';
   const facts: [string, string, string?][] = [
-    ['Hiring platform', view.provider], ['Application channel', view.channel], ['Stage', view.stage], ['Submitted', view.submitted ? dateTime.format(new Date(view.submitted)) : '—'],
+    ['Hiring platform', view.provider], ['Application channel', view.channel], ['Stage', view.stage], [view.submitted ? 'Submitted' : 'Submission attempt', dateTime.format(new Date(view.submitted ?? app.attemptedAt))],
     ['Location', view.location ?? 'Unknown'], ['Country', view.country], ['Resume', app.capture.resume?.filename
       ? `${app.capture.resume.filename} (${resumeVersion})` : resumeVersion],
     ['Requested salary', app.capture.salary?.raw ?? 'Unknown'],
@@ -413,14 +434,33 @@ function download(filename: string, text: string, media: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-options(formSelect(filtersForm, 'provider'), ['Greenhouse', 'Ashby', 'Lever', 'HiBob', 'LinkedIn', 'Unknown'], 'All platforms');
+options(formSelect(filtersForm, 'provider'), ['Greenhouse', 'Ashby', 'Lever', 'SmartRecruiters', 'Pinpoint', 'HiBob', 'LinkedIn', 'Unknown'], 'All platforms');
 options(formSelect(filtersForm, 'channel'), channels, 'All channels');
-options(formSelect(filtersForm, 'permit'), supportValues, 'Any support');
+options(formSelect(filtersForm, 'permit'), [documentedSupport, ...supportValues], 'Any support');
 options(formSelect(filtersForm, 'source'), supportSources, 'All sources');
 options(formSelect(eventForm, 'type'), eventTypes);
 options(formSelect(metadataForm, 'needsWorkAuthorization'), supportValues, 'Use captured answer');
 options(formSelect(metadataForm, 'permitSupport'), supportValues, 'Use captured support');
 options(formSelect(metadataForm, 'supportSource'), supportSources, 'Use captured source');
+filtersToggle.addEventListener('click', () => {
+  filtersPanel.hidden = !filtersPanel.hidden;
+  filtersToggle.setAttribute('aria-expanded', String(!filtersPanel.hidden));
+});
+function openSettings() {
+  if (!settingsDialog.open) settingsDialog.showModal();
+}
+settingsButton.addEventListener('click', openSettings);
+function openLinkedSettings() {
+  if (location.hash === '#settings') openSettings();
+}
+settingsDialog.addEventListener('close', () => {
+  if (location.hash === '#settings') history.replaceState(null, '', location.pathname + location.search);
+  settingsButton.focus();
+});
+window.addEventListener('hashchange', openLinkedSettings);
+openLinkedSettings();
+const extensionVersion = chrome.runtime.getManifest().version;
+content('extension-version', `Version ${extensionVersion}`);
 filtersForm.addEventListener('input', render);
 filtersForm.addEventListener('reset', () => queueMicrotask(render));
 const recentInput = get<HTMLInputElement>('recent-days');
@@ -432,8 +472,7 @@ recentInput.addEventListener('change', () => {
     return;
   }
   void request({ type: 'set-recent-days', days: recentInput.valueAsNumber }).catch((error: unknown) => {
-    content('load-error', error instanceof Error ? error.message : 'Could not save the recent window.');
-    get('load-error').hidden = false;
+    content('settings-feedback', error instanceof Error ? error.message : 'Could not save the recent window.');
   });
 });
 get('search').addEventListener('input', render);

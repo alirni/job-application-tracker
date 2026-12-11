@@ -125,16 +125,18 @@ export interface Filters {
   through?: number;
 }
 
-function matches(row: ApplicationView, filters: Filters, fixedCohort: boolean): boolean {
+export const documentedSupport = 'Documented support';
+
+function matches(row: ApplicationView, filters: Filters): boolean {
   const { employer, title, app, version, country, location, permit, source, referral, submitted } = row;
   const search = filters.search?.trim().toLocaleLowerCase();
   if (search && ![employer, title, app.posting.jobId, location].some(value => value?.toLocaleLowerCase().includes(search))) return false;
   if ((filters.provider && row.provider !== filters.provider)
     || (filters.channel && row.channel !== filters.channel)) return false;
-  if (!fixedCohort && ((filters.version && version !== filters.version) || (filters.permit && permit !== filters.permit))) return false;
+  if (filters.version && version !== filters.version) return false;
+  if (filters.permit === documentedSupport ? !row.documentedPermit : filters.permit && permit !== filters.permit) return false;
   if ((filters.country && country !== filters.country) || (filters.source && source !== filters.source)
     || (filters.referral && referral !== filters.referral)) return false;
-  if (fixedCohort && (!row.documentedPermit || !/^8(?:\.0)?$/.test(row.version))) return false;
   if (filters.from !== undefined || filters.through !== undefined) {
     if (!submitted) return false;
     const time = Date.parse(submitted);
@@ -173,14 +175,25 @@ function calculate(rows: ApplicationView[], recentCutoff: number, now: number) {
 
 export function dashboard(rows: ApplicationView[], filters: Filters, recentDays = 14, now = Date.now()) {
   const cutoff = now - recentDays * 86_400_000;
-  const selected = rows.filter(row => matches(row, filters, false));
+  const selected = rows.filter(row => matches(row, filters));
   const pendingInFilters = rows.filter(row => !row.submitted && matches(row, {
     ...filters, from: undefined, through: undefined,
-  }, false)).length;
-  const documented = rows.filter(row => matches(row, filters, true));
+  })).length;
+  const versionCounts = new Map<string, { confirmed: number; invited: number }>();
+  for (const row of selected) {
+    if (!row.submitted) continue;
+    const counts = versionCounts.get(row.version) ?? { confirmed: 0, invited: 0 };
+    counts.confirmed++;
+    if (row.firstInvite) counts.invited++;
+    versionCounts.set(row.version, counts);
+  }
+  const versions = [...versionCounts].map(([version, counts]) => ({
+    version, ...counts, rate: counts.invited / counts.confirmed,
+  })).sort((a, b) => Number(a.version === 'Unknown') - Number(b.version === 'Unknown')
+    || b.version.localeCompare(a.version, undefined, { numeric: true }));
   return {
     selected,
     overall: { ...calculate(selected, cutoff, now), pending: pendingInFilters },
-    documented: calculate(documented, cutoff, now),
+    versions,
   };
 }

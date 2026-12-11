@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import { exportCsv, makeBackup, parseBackup } from '../src/backup.ts';
-import { applicationView, dashboard } from '../src/dashboard.ts';
+import { applicationView, dashboard, documentedSupport } from '../src/dashboard.ts';
 import { postingAt } from '../src/model.ts';
 import { postingSupport } from '../src/posting-support.ts';
 import { applyCapture, emptyState } from '../src/state.ts';
@@ -42,7 +42,7 @@ test('ignores form fields, hidden text, ambiguous wording, restrictions, and con
   assert.equal(classify(description(`<p>${yes}</p><p>${no}</p>`)), null);
 });
 
-test('confirmed posting evidence survives backup and counts for the documented resume cohort', () => {
+test('confirmed posting evidence survives backup and counts under the documented support filter', () => {
   const state = emptyState();
   const url = new URL(greenhouse);
   const now = Date.now();
@@ -59,12 +59,12 @@ test('confirmed posting evidence survives backup and counts for the documented r
   assert.equal(view.needsWorkAuthorization, 'No');
   assert.equal(view.source, 'Job Posting');
   assert.equal(view.supportEvidenceUrl, greenhouse);
-  assert.equal(dashboard([view], {}).documented.confirmed, 1);
+  assert.equal(dashboard([view], { permit: documentedSupport }).overall.confirmed, 1);
   assert.ok(exportCsv({ state, settings }, 'applications').includes(`"${yes}","${greenhouse}"`));
   app.metadata = { permitSupport: 'No', supportSource: 'Company Policy', supportEvidence: 'Separate manual evidence.' };
   const override = applicationView(app, settings);
   assert.equal(override.permit, 'No');
   assert.equal(override.supportEvidence, 'Separate manual evidence.');
   assert.equal(override.supportEvidenceUrl, undefined);
-  assert.equal(dashboard([override], {}).documented.confirmed, 0);
+  assert.equal(dashboard([override], { permit: documentedSupport }).overall.confirmed, 0);
 });
