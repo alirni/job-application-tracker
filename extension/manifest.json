@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Job Application Tracker",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Record Greenhouse, Ashby, and Lever applications in this Chrome profile.",
   "permissions": [
     "storage",
