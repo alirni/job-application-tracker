@@ -34,7 +34,8 @@ function structuredDescription(document: Document, posting: Posting): string {
 export function postingSupport(document: Document, posting: Posting): PostingSupport | null | undefined {
   const provider = postingProvider(posting);
   if (provider === 'LinkedIn' || provider === 'HiBob') return;
-  const description = Array.from(provider === 'Unknown' ? [] : document.querySelectorAll(descriptionSelectors[provider]))
+  const description = Array.from(provider === 'Unknown' || provider === 'SmartRecruiters' || provider === 'Pinpoint' || provider === 'HR Manager'
+    ? [] : document.querySelectorAll(descriptionSelectors[provider]))
     .filter(element => !element.closest(ignored)).map(descriptionText).join('\n').trim()
     || structuredDescription(document, posting).trim();
   if (!description) return;

@@ -71,7 +71,7 @@ export function cleanCapture(input: unknown): Capture {
 
 export function applyCapture(
   state: TrackerState,
-  message: Exclude<CaptureMessage, { type: 'posting-details' | 'tracking-ready' }>,
+  message: Exclude<CaptureMessage, { type: 'posting-details' | 'tracking-ready' | 'resume-upload' }>,
   context: CaptureContext,
   now: number,
   makeId: () => string = () => crypto.randomUUID(),
@@ -130,7 +130,7 @@ export function applyCapture(
     app.confirmedAt = stamp;
     app.confirmedSelectionId = previous.selectionId;
     app.capture = previous.capture;
-    app.receipt = { url: app.posting.provider === 'Unknown' ? app.posting.url : context.url.origin + context.url.pathname, text: message.evidence };
+    app.receipt = { url: app.posting.key.startsWith('external:') ? app.posting.url : context.url.origin + context.url.pathname, text: message.evidence };
   }
   return true;
 }

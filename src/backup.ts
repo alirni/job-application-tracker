@@ -1,5 +1,5 @@
 import { captureUrl, MAX_RECEIPT_AGE } from './model.ts';
-import type { Application, HiringEvent } from './model.ts';
+import type { Application, HiringEvent, Posting } from './model.ts';
 import { addEvent, cleanCapture, cleanEvent, cleanMetadata, cleanText, dateStamp } from './state.ts';
 import type { Settings, TrackerState } from './state.ts';
 import { applicationView, timeline } from './dashboard.ts';
@@ -48,12 +48,12 @@ function cleanApplication(raw: unknown): Application | undefined {
   const rawUrl = typeof rawPosting?.url === 'string' ? rawPosting.url : '';
   const customManual = value.captureOrigin === 'Manual' && /^manual\/[a-f0-9-]{36}$/.test(rawKey)
     && typeof rawPosting?.url === 'string' && (!rawUrl || manualPostingUrl(rawUrl) === rawUrl);
-  const posting = customManual
+  const posting: Posting | undefined = customManual
     ? { key: rawKey, board: 'Unknown', jobId: '', url: rawUrl, provider: 'Unknown' as const }
     : typeof rawPosting?.url === 'string' && rawPosting.url
     ? emailedPosting(rawPosting.url)
     : value.captureOrigin === 'Email' && typeof rawPosting?.key === 'string' && /^email\/[a-f0-9]{64}$/.test(rawPosting.key)
-      ? { key: rawPosting.key, board: 'Unknown', jobId: '', url: '', provider: rawPosting.provider === 'HiBob' ? 'HiBob' as const : 'Unknown' as const }
+      ? { key: rawPosting.key, board: 'Unknown', jobId: '', url: '', provider: rawPosting.provider === 'HiBob' || rawPosting.provider === 'SmartRecruiters' ? rawPosting.provider : 'Unknown' as const }
       : undefined;
   const attemptedAt = dateStamp(value.attemptedAt);
   const confirmedAt = dateStamp(value.confirmedAt);
@@ -63,7 +63,9 @@ function cleanApplication(raw: unknown): Application | undefined {
   const rawReceipt = object(value.receipt);
   const receiptUrl = typeof rawReceipt?.url === 'string' ? captureUrl(rawReceipt.url) : undefined;
   const receiptText = cleanText(rawReceipt?.text, 800);
-  const receipt = receiptUrl && receiptText ? { url: receiptUrl.origin + receiptUrl.pathname, text: receiptText } : undefined;
+  const receipt = receiptUrl && receiptText ? {
+    url: posting.provider === 'HR Manager' ? posting.url : receiptUrl.origin + receiptUrl.pathname, text: receiptText,
+  } : undefined;
   if ((value.receipt !== undefined && !receipt) || (receipt && !confirmedAt)) return;
 
   const events: HiringEvent[] = [];

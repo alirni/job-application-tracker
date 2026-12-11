@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import { build } from 'esbuild';
 import { makeBackup, parseBackup } from '../src/backup.ts';
 import { applicationView, dashboard, timeline } from '../src/dashboard.ts';
 import { captureApplication, clickedSubmission, isApplicationForm, isResumeInput, receiptText } from '../src/forms.ts';
-import { applicationPage, postingAt, supportedUrl } from '../src/model.ts';
+import { applicationPage, postingAt, sha256, supportedUrl } from '../src/model.ts';
+import type { CaptureMessage } from '../src/model.ts';
 import { applyCapture, emptyState } from '../src/state.ts';
 
 const jobId = 'a46f9ba7-eb84-4a03-80fc-c7c1cb564808';
@@ -106,4 +108,78 @@ test('recognizes Lever custom submit controls and requires a same-posting form r
   const rows = restored.applications.map(entry => applicationView(entry, settings));
   assert.equal(dashboard(rows, { provider: 'Lever' }).overall.confirmed, 1);
   assert.equal(dashboard(rows, { provider: 'Ashby' }).overall.confirmed, 0);
+});
+
+test('keeps the actual Ashby résumé through the asynchronous attachment UI and distinguishes same-name files', async () => {
+  const page = ashby + '/application';
+  const dom = new JSDOM(`<div id="form" role="tabpanel">
+    <div class="ashby-application-form-autofill-pane"><input type="file">
+      <div class="ashby-application-form-autofill-input-form-alert"></div></div>
+    <input type="email">
+    <div class="ashby-application-form-field-entry">
+      <label for="_systemfield_resume">Resume</label>
+      <div class="ashby-application-form-input-file"><input type="file" id="_systemfield_resume"></div>
+    </div>
+    <button type="submit" class="ashby-application-form-submit-button">Submit Application</button>
+  </div>`, { url: page, runScripts: 'outside-only' });
+  const { document } = dom.window;
+  const captured = new Map<string, EventListener>();
+  const addListener = document.addEventListener.bind(document);
+  document.addEventListener = (type: string, callback: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+    if (options === true && typeof callback === 'function') captured.set(type, callback);
+    else addListener(type, callback, options);
+  };
+  const emit = (type: string, fields: object) => captured.get(type)!({ isTrusted: true, ...fields } as Event);
+  const state = emptyState();
+  const messages: CaptureMessage[] = [];
+  const hashResolvers = new Map<string, () => void>();
+  const filename = 'Resume.pdf';
+  const fromAutofill = new File(['version A'], filename);
+  const fromDrop = new File(['version B'], filename);
+  const [hashA, hashB] = await Promise.all([sha256(fromAutofill), sha256(fromDrop)]);
+  const ready = (hash: string) => new Promise<void>(resolve => hashResolvers.set(hash, resolve));
+  Object.defineProperty(dom.window.crypto, 'subtle', { value: crypto.subtle });
+  Object.assign(dom.window, { chrome: { runtime: { sendMessage: async (message: CaptureMessage) => {
+    messages.push(message);
+    if (message.type !== 'tracking-ready' && message.type !== 'posting-details' && message.type !== 'resume-upload') {
+      applyCapture(state, message, context(page), start);
+    }
+    if (message.type === 'resume-digest') hashResolvers.get(message.sha256)?.();
+    return { accepted: true };
+  } } } });
+  try {
+    const bundle = await build({ entryPoints: ['src/content.ts'], bundle: true, write: false, format: 'iife' });
+    dom.window.eval(bundle.outputFiles[0].text);
+    const submit = document.querySelector('button[type=submit]')!;
+    const autofill = document.querySelector('.ashby-application-form-autofill-pane input')!;
+    const finalControl = document.querySelector('.ashby-application-form-input-file')!;
+    const attachment = `<div class="ashby-application-form-input-file-item">
+      <p class="ashby-application-form-input-file-item-name"><span>${filename}</span></p>
+      <button type="button" class="ashby-application-form-input-file-item-delete">Delete file</button></div>`;
+    Object.defineProperty(autofill, 'files', { value: [fromAutofill] });
+    const autofillHashed = ready(hashA);
+    emit('change', { target: autofill });
+    await autofillHashed;
+    emit('click', { target: submit });
+    assert.equal(Object.values(state.applications)[0].capture.resume, undefined);
+
+    document.querySelector('.ashby-application-form-autofill-input-form-alert')!.textContent = 'Autofill completed!';
+    finalControl.innerHTML = attachment;
+    emit('click', { target: submit });
+    assert.equal(Object.values(state.applications)[0].capture.resume?.sha256, hashA);
+
+    emit('click', { target: finalControl.querySelector('button')! });
+    finalControl.replaceChildren();
+    const dropHashed = ready(hashB);
+    emit('drop', { target: finalControl, composedPath: () => [finalControl], dataTransfer: { files: [fromDrop] } });
+    await dropHashed;
+    finalControl.innerHTML = attachment;
+    emit('click', { target: submit });
+    const [app] = Object.values(state.applications);
+    assert.equal(app.capture.resume?.sha256, hashB);
+    assert.equal(applicationView(app, { resumeHashes: { [hashA]: '8.2', [hashB]: '8.3' } }).version, '8.3');
+    assert.ok(messages.some(message => message.type === 'resume-digest' && message.sha256 === hashB));
+  } finally {
+    dom.window.close();
+  }
 });

@@ -37,7 +37,7 @@ export interface MailState {
 
 const rules: { type: EmailOutcome; detail: string; pattern: RegExp }[] = [
   { type: 'Rejected', detail: 'The employer explicitly declined to proceed.',
-    pattern: /\b(?:we (?:will not|won't|are unable to|cannot) (?:be able to )?(?:move forward|proceed)|we (?:have )?decided (?:not to (?:move forward|proceed)|to move forward with other candidates)|your application (?:was|has been) (?:unsuccessful|rejected))\b/i },
+    pattern: /\b(?:we (?:will not|won['’]t|are unable to|cannot) (?:be able to )?(?:be )?(?:mov(?:e|ing) forward|proceed(?:ing)?)|we (?:have )?decided (?:not to (?:move forward|proceed)|to move forward with other candidates)|your application (?:was|has been) (?:unsuccessful|rejected))\b/i },
   { type: 'Interview Scheduled', detail: 'The message states that an interview has been scheduled.',
     pattern: /\b(?:(?:your |the )?interview (?:is|has been|was) (?:scheduled|confirmed|booked)|we(?:'ve| have) (?:scheduled|booked) (?:your|an) interview)\b/i },
   { type: 'Interview Invited', detail: 'The employer explicitly invited the applicant to an interview.',
@@ -49,7 +49,7 @@ const rules: { type: EmailOutcome; detail: string; pattern: RegExp }[] = [
   { type: 'Referral Reported', detail: 'The sender states that they referred the applicant.',
     pattern: /\b(?:I (?:have )?referred you|I(?:'ve| have) submitted (?:your|a) referral|I submitted your referral)\b/i },
   { type: 'Submission Confirmed', detail: 'The message explicitly acknowledges receipt of the application.',
-    pattern: /\b(?:thank you for (?:applying|submitting your application)|we(?: have|['’]ve)? (?:successfully )?received your application|your application (?:has been|was) (?:successfully )?(?:received|submitted)|^application received\b)/i },
+    pattern: /\b(?:(?:thank you|thanks) for (?:applying|submitting your application)|we(?: have|['’]ve)? (?:successfully )?received your application|your application (?:has been|was) (?:successfully )?(?:received|submitted)|^application received\b)/i },
   { type: 'Employer Replied', detail: 'The sender is following up regarding the application.',
     pattern: /\b(?:I(?:'m| am) (?:writing|reaching out) (?:to follow up )?(?:about|regarding) your application|we(?:'re| are) (?:writing|reaching out) (?:about|regarding) your application)\b/i },
 ];
@@ -167,11 +167,17 @@ export async function classifyMail(input: unknown): Promise<MailDelivery | undef
     : undefined;
   const title = cleanText(hiBob?.[1], 200);
   const employer = cleanText(hiBob?.[2], 180);
-  const namedReceipt = result?.type === 'Submission Confirmed'
-    ? /\b(?:thank you for applying (?:to|for)|we (?:have )?received your application for) (?:the )?(.{1,180}?) (?:position|role|job) (?:at|with) (.{1,160}?)(?:[.!](?:\s|$)|$)/i.exec(body.replace(/\s+/g, ' '))
+  const smartEmployer = senderDomain === 'smartrecruiters.com' && result?.type === 'Submission Confirmed'
+    ? /^thank you for applying to (.{1,160})$/i.exec(subject)?.[1]
     : undefined;
-  const namedEmployer = cleanText(namedReceipt?.[2], 180);
-  const namedTitle = cleanText(namedReceipt?.[1], 200);
+  const smartTitle = smartEmployer
+    ? /\bthank you for submitting your application for the position of (.{1,180}?)\.\s+we will review your application\b/i.exec(body.replace(/\s+/g, ' '))?.[1]
+    : undefined;
+  const namedReceipt = result?.type === 'Submission Confirmed'
+    ? /\b(?:(?:thank you|thanks) for applying (?:to|for)|we (?:have )?received your application for) (?:the )?(.{1,180}?) (?:position|role|job) (?:at|with) (.{1,160}?)(?:[.!](?:\s|$)|$)/i.exec(body.replace(/\s+/g, ' '))
+    : undefined;
+  const namedEmployer = cleanText(smartTitle ? smartEmployer : namedReceipt?.[2], 180);
+  const namedTitle = cleanText(smartTitle ?? namedReceipt?.[1], 200);
   return {
     item: {
       id: await digest(messageId), messageId, receivedAt, subject, senderDomain, outcome: result?.type,
@@ -190,7 +196,7 @@ export function mailState(state: TrackerState): MailState {
   return state.mail ??= { review: [], dismissed: [] };
 }
 
-function words(value: string): string {
+export function words(value: string): string {
   return ' ' + value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
 }
 
@@ -205,12 +211,14 @@ export function matchMail(state: TrackerState, item: MailReview, matchingText = 
   }
   const related = apps.filter(app => app.events?.some(event => item.references.includes(event.id.replace(/^mail:/, ''))));
   if (related.length) return related.length === 1 ? related[0] : undefined;
+  const named = item.applicationDetails ?? item.hiBobApplication;
   const content = words(item.subject + '\n' + matchingText);
   const possible = apps.filter(({ capture }) => {
     if (!capture.employer || !capture.title) return false;
     const employer = words(capture.employer);
     const title = words(capture.title);
-    return employer.length >= 5 && title.length >= 7 && content.includes(employer) && content.includes(title);
+    return employer.length >= 5 && title.length >= 7 && ((content.includes(employer) && content.includes(title))
+      || (named && words(named.employer) === employer && words(named.title) === title));
   });
   if (possible.length === 1) {
     const [app] = possible;
@@ -234,7 +242,7 @@ export function applyMail(app: Application, item: MailReview, outcome: EmailOutc
 
 function knownMessage(state: TrackerState, id: string): boolean {
   const mail = mailState(state);
-  return mail.dismissed.includes(id) || mail.review.some(item => item.id === id)
+  return mail.dismissed.includes(id)
     || Object.values(state.applications).some(app => app.events?.some(event => event.id === 'mail:' + id));
 }
 
@@ -248,7 +256,8 @@ export function recoverApplication(state: TrackerState, item: MailReview, compan
     && words(app.capture.title) === words(title),
   )) return;
   const posting = item.postings[0] ?? (employer && title ? {
-    key: 'email/' + item.id, board: 'Unknown', jobId: '', url: '', provider: item.hiBobApplication ? 'HiBob' as const : 'Unknown' as const,
+    key: 'email/' + item.id, board: 'Unknown', jobId: '', url: '', provider: item.hiBobApplication ? 'HiBob' as const
+      : item.senderDomain === 'smartrecruiters.com' ? 'SmartRecruiters' as const : 'Unknown' as const,
   } : undefined);
   if (!posting || Object.hasOwn(state.applications, posting.key)) return;
   // A careers slug can also be a navigation link. Require named receipt evidence before creating a new row from one.
@@ -264,7 +273,22 @@ export function recoverApplication(state: TrackerState, item: MailReview, compan
 export function ingestMail(state: TrackerState, deliveries: MailDelivery[], now = new Date()) {
   const queue = mailState(state);
   for (const { item, matchingText } of [...deliveries].sort((a, b) => a.item.receivedAt.localeCompare(b.item.receivedAt))) {
-    if (knownMessage(state, item.id)) continue;
+    if (queue.dismissed.includes(item.id)) continue;
+    if (knownMessage(state, item.id)) {
+      // Replayed decisions can correct an acknowledgment inferred from a courtesy opener.
+      if (item.outcome === 'Rejected') {
+        const app = matchMail(state, item, matchingText);
+        const event = app?.events?.find(event => event.id === 'mail:' + item.id);
+        if (event?.type === 'Submission Confirmed' && event.source === 'Email') {
+          event.type = 'Rejected';
+          event.evidence = cleanText(`${item.evidence} Subject: ${item.subject}`, 760) ?? item.evidence;
+        }
+      }
+      continue;
+    }
+    const previous = queue.review.findIndex(review => review.id === item.id);
+    if (previous !== -1 && queue.review[previous].outcome && !item.outcome) continue;
+    if (previous !== -1) queue.review.splice(previous, 1);
     const app = matchMail(state, item, matchingText);
     // A recognized receipt with exactly one direct posting can also register an application that the browser did not see.
     if (!app && recoverApplication(state, item, undefined, undefined, now)) continue;

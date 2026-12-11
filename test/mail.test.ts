@@ -41,6 +41,8 @@ test('screens a shared mailbox by hiring subject or ATS sender before access to 
   assert.equal(eligibleMailMetadata('Application received', 'Ashby <no-reply@ashbyhq.com>'), true);
   assert.equal(eligibleMailMetadata('Your application was received!', 'Bob <no-reply@hibob.com>'), true);
   assert.equal(eligibleMailMetadata('Your application was received!', 'Bob <no-reply@hibob.com.example>'), false);
+  assert.equal(eligibleMailMetadata('Application Received', 'Hiring <notifications@pinpoint.email>'), true);
+  assert.equal(eligibleMailMetadata('Application Received', 'notifications@pinpoint.email.example'), false);
   assert.equal(eligibleMailMetadata('Application received', 'registrar@school.example'), false);
   assert.equal(eligibleMailMetadata('Your credit card application has been received', 'no-reply@bank.example'), false);
   assert.equal(eligibleMailMetadata('Application received', 'no-reply@ashbyhq.com.example'), false);
@@ -202,4 +204,41 @@ test('transfers a synthetic message over Chrome framing and removes the spool en
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+
+test('replays hiring decisions expressed in continuous tense without adding a second event', async () => {
+  const state = { ...emptyState(), applications: { [posting.key]: application() } };
+  const message = raw('decision', 'Your application at Example Ltd',
+    'Thank you for applying for the Frontend Engineer role at Example Ltd. We won’t be moving forward with your application.');
+  message.sender = 'Recruiter <person@example.invalid>';
+  assert.equal(eligibleMailMetadata(message.subject, message.sender), true);
+  const result = await classifyMail(message);
+  assert.ok(result);
+  assert.equal(result.item.outcome, 'Rejected');
+  const oldResult = { ...result, item: { ...result.item, outcome: 'Submission Confirmed' as const } };
+  ingestMail(state, [oldResult, result, result], now);
+  assert.deepEqual(state.applications[posting.key].events?.map(event => event.type), ['Rejected']);
+  const second = await delivery('decision2', 'Thank you for your job application for Frontend Engineer at Example Ltd',
+    'Unfortunately, we will not be moving forward with your application at this time.');
+  assert.equal(second.item.outcome, 'Rejected');
+});
+
+test('recovers a SmartRecruiters confirmation that was previously queued for review', async () => {
+  const receipt = raw('smart', 'Thank you for applying to Example Labs',
+    'Thank you for submitting your application for the position of Senior Software Engineer, Web Platform. We will review your application and contact you shortly.');
+  receipt.sender = 'Example Labs <notification@smartrecruiters.com>';
+  assert.equal(eligibleMailMetadata(receipt.subject, receipt.sender), true);
+  const result = await classifyMail(receipt);
+  assert.ok(result);
+  const state = emptyState();
+  ingestMail(state, [{ ...result, item: { ...result.item, applicationDetails: undefined } }], now);
+  assert.equal(mailState(state).review.length, 1);
+  ingestMail(state, [result, result], now);
+  assert.equal(mailState(state).review.length, 0);
+  const [app] = Object.values(state.applications);
+  assert.equal(app.capture.employer, 'Example Labs');
+  assert.equal(app.capture.title, 'Senior Software Engineer, Web Platform');
+  assert.equal(app.posting.provider, 'SmartRecruiters');
+  assert.equal(app.posting.url, '');
+  assert.equal(parseBackup(makeBackup({ state, settings: { resumeHashes: {} } })).applications[0].posting.provider, 'SmartRecruiters');
 });

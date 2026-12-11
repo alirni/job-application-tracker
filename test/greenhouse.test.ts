@@ -131,7 +131,7 @@ test('captures the hash after Greenhouse replaces its file input and clears it o
   Object.defineProperty(browser.window.crypto, 'subtle', { value: crypto.subtle });
   Object.assign(browser.window, { chrome: { runtime: { sendMessage: async (message: CaptureMessage) => {
     messages.push(message);
-    if (message.type === 'posting-details' || message.type === 'tracking-ready') return { accepted: true };
+    if (message.type === 'posting-details' || message.type === 'tracking-ready' || message.type === 'resume-upload') return { accepted: true };
     const accepted = applyCapture(state, message, context(), start);
     if (message.type === 'resume-digest' || (message.type === 'submit' && message.capture.resume?.sha256)) finishedHash();
     return { accepted };

@@ -67,6 +67,23 @@ export function isResumeInput(input: HTMLInputElement): boolean {
   return resumeLabel.test(label) && !coverLabel.test(label);
 }
 
+export const ashbyAutofill = '.ashby-application-form-autofill-pane';
+export const ashbyFileControl = '.ashby-application-form-input-file';
+
+export function ashbyResumeField(form: HTMLElement): HTMLElement | undefined {
+  const field = form.querySelector('#_systemfield_resume, label[for="_systemfield_resume"]')
+    ?.closest<HTMLElement>('.ashby-application-form-field-entry');
+  return field ?? undefined;
+}
+
+export function ashbyResumeAttachment(form: HTMLElement): { filename: string; complete: boolean } | undefined {
+  const item = ashbyResumeField(form)?.querySelector('.ashby-application-form-input-file-item');
+  const filename = item?.querySelector('.ashby-application-form-input-file-item-name span')?.textContent?.trim();
+  if (filename && !item?.closest('[hidden], [aria-hidden="true"]')) {
+    return { filename, complete: Boolean(item?.querySelector('.ashby-application-form-input-file-item-delete')) };
+  }
+}
+
 const greenhouseResumeAttachment = '.file-upload[aria-labelledby="upload-label-resume"] .file-upload__filename';
 
 export function greenhouseResumeFilename(form: HTMLElement): string | undefined {
@@ -76,6 +93,18 @@ export function greenhouseResumeFilename(form: HTMLElement): string | undefined 
 
 export function isGreenhouseResumeRemoval(target: Element): boolean {
   return Boolean(target.closest(`${greenhouseResumeAttachment} button`));
+}
+
+function smartForm(target: Element): HTMLElement | undefined {
+  for (let element: Element | null = target; element;) {
+    if (element.matches('oc-oneclick-form')) return element as HTMLElement;
+    element = element.parentElement ?? (element.getRootNode() as ShadowRoot).host ?? null;
+  }
+}
+
+export function smartResumeInputs(form: HTMLElement): HTMLInputElement[] {
+  return [...form.querySelectorAll('oc-resume-upload spl-dropzone')]
+    .flatMap(zone => [...zone.shadowRoot?.querySelectorAll<HTMLInputElement>('input[type="file"]') ?? []]);
 }
 
 export function parseSalary(raw: string, label: string): Salary {
@@ -121,13 +150,54 @@ export function parseSalary(raw: string, label: string): Salary {
 }
 
 export function applicationScope(target: Element, provider: Provider): HTMLElement | undefined {
+  if (provider === 'SmartRecruiters') return smartForm(target);
   if (provider === 'Ashby') return target.closest<HTMLElement>('#form[role="tabpanel"]') ?? undefined;
   if (provider === 'Unknown') return target.closest<HTMLElement>('form, [role="form"]') ?? undefined;
   return target.closest<HTMLFormElement>('form') ?? undefined;
 }
 
 function buttonLabel(button: HTMLButtonElement | HTMLInputElement): string {
-  return text(button.getAttribute('aria-label') || (button.tagName === 'INPUT' ? (button as HTMLInputElement).value : button.textContent));
+  const slotted = [...button.querySelectorAll('slot')].flatMap(slot => slot.assignedNodes({ flatten: true }))
+    .map(node => node.textContent).join(' ');
+  return text(button.getAttribute('aria-label') || (button.tagName === 'INPUT' ? (button as HTMLInputElement).value : (text(button.textContent) || slotted)));
+}
+
+const hrManagerApply = 'input[type="submit"][id$="_SinglePageApplicationForm1_Button_Apply"]';
+const hrManagerUpload = 'input[type="file"][id$="_DocumentManager_Ctrl_FileUpload_CandidateDocument"]';
+
+function hrManagerSubmit(button: HTMLButtonElement | HTMLInputElement): boolean {
+  return button.matches(hrManagerApply) && /^send application$/i.test(buttonLabel(button));
+}
+
+const hrManagerDocumentTable = 'table[id*="_RadGrid_DocumentList_"]';
+
+export function hrManagerResumeNames(form: HTMLElement): string[] {
+  const rows = [...form.querySelectorAll(hrManagerDocumentTable + ' tbody tr')];
+  return rows.flatMap(row => {
+    const [name, category] = [...row.children];
+    const filename = name?.textContent?.trim();
+    return filename && /^cv$/i.test(text(category?.textContent)) ? [filename] : [];
+  });
+}
+
+export function isHrManagerCvUpload(input: HTMLInputElement): boolean {
+  if (!input.matches(hrManagerUpload)) return false;
+  const category = input.form?.querySelector<HTMLSelectElement>('select[id$="_DocumentManager_Ctrl_DropDownList_DocumentCategory"]');
+  return /^cv$/i.test(text(category?.selectedOptions[0]?.textContent));
+}
+
+export function isHrManagerCvRemoval(target: Element): boolean {
+  const row = target.closest<HTMLTableRowElement>(hrManagerDocumentTable + ' tbody tr');
+  const category = row?.cells?.[1];
+  const control = target.closest('a, button, input[type="button"], input[type="submit"], input[type="image"]');
+  if (!control || !category || !/^cv$/i.test(text(category.textContent))) return false;
+  return /\b(?:remove|delete)\b/i.test([control.getAttribute('title'), control.getAttribute('aria-label'),
+    control.getAttribute('alt'), control.getAttribute('value'), control.querySelector('img')?.alt, control.textContent].join(' '));
+}
+
+export function hrManagerResumeFilename(form: HTMLElement): string | undefined {
+  const names = hrManagerResumeNames(form);
+  if (names.length === 1) return names[0];
 }
 
 const explicitJobSubmission = /^(?:submit (?:my |your |the )?application|send (?:my |your |the )?application)$/i;
@@ -136,6 +206,11 @@ const journeySubmit = /^(?:submit|apply|send)$/i;
 export function clickedSubmission(target: Element, provider: Provider): HTMLElement | undefined {
   const button = target.closest<HTMLButtonElement | HTMLInputElement>('button, input[type="submit"]');
   if (!button || button.disabled) return;
+  if (provider === 'HR Manager') return hrManagerSubmit(button) ? applicationScope(button, provider) : undefined;
+  if (provider === 'SmartRecruiters') {
+    const label = buttonLabel(button);
+    return /^(?:submit|send)(?: (?:my |your |the )?application)?$/i.test(label) ? smartForm(button) : undefined;
+  }
   if (provider === 'Unknown' && button.matches('[data-apply-next]')) return;
   if (provider === 'Unknown' && button.type === 'submit' && button.matches('[data-apply-submit]')) {
     return applicationScope(button, provider);
@@ -212,12 +287,21 @@ export function receiptText(document: Document, provider: Provider = 'Greenhouse
 }
 
 export function isApplicationForm(form: HTMLElement, provider: Provider = 'Greenhouse'): boolean {
+  if (provider === 'SmartRecruiters') {
+    return form.matches('oc-oneclick-form') && Boolean(form.querySelector('oc-personal-information spl-input[type="email"]'));
+  }
+  if (provider === 'HR Manager') {
+    const button = form.querySelector<HTMLInputElement>(hrManagerApply);
+    return form.matches('form#aspnetForm') && Boolean(button
+      && !button.closest('[hidden], [aria-hidden="true"]') && hrManagerSubmit(button)
+      && form.querySelector(hrManagerUpload));
+  }
   if (!form.querySelector('input[type="email"], input[autocomplete="email"], input[name="email"], #email')) return false;
   if (provider === 'Ashby') {
     return form.matches('#form[role="tabpanel"]') && Boolean(form.querySelector('.ashby-application-form-submit-button, button[type="submit"]'));
   }
   if (provider === 'Lever') return form.matches('form#application-form');
-  if (provider === 'Unknown') {
+  if (provider === 'Unknown' || provider === 'Pinpoint') {
     if (form.querySelector('input[type="password"]')) return false;
     const hasResume = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(isResumeInput);
     return Array.from(form.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input[type="submit"]'))

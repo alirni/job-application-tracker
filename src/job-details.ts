@@ -48,9 +48,27 @@ export function externalJobDetails(document: Document, posting: Posting): Pick<C
     const parts = [locality, distinctRegion, countryLabel(address?.addressCountry)];
     return parts.some(Boolean) ? [parts.filter(Boolean).join(', ')] : [];
   });
-  const heading = label(document.querySelector('main h1, h1')?.textContent);
-  const title = label(data?.title) ?? (heading && !/^(?:apply|apply now|careers|job application|single position)$/i.test(heading)
+  const smartHeader = posting.provider === 'SmartRecruiters' ? document.querySelector('.topbar-job-details') : null;
+  const smartLocation = smartHeader?.querySelector('[aria-label="Location"]')?.closest('p')?.textContent;
+  const heading = label(document.querySelector('main h1, h1')?.textContent)
+    ?? label(smartHeader?.querySelector('p')?.textContent);
+  const pinpoint = posting.provider === 'Pinpoint' ? /^New Application\s*\|\s*([^|]+)\|\s*(.+?)\s+Careers$/i.exec(document.title) : null;
+  const pinpointListing = posting.provider === 'Pinpoint'
+    && new URL(document.URL).pathname.replace(/\/$/, '') === new URL(posting.url).pathname;
+  const pinpointEmployer = pinpointListing ? /\|\s*([^|]+?)\s+Careers$/i.exec(document.title)?.[1] : undefined;
+  const pinpointLocation = pinpointListing ? [...document.querySelectorAll('dl dt')].find(term =>
+    /^location\s*:?$/i.test(label(term.textContent) ?? '') && term.nextElementSibling?.tagName === 'DD',
+  )?.nextElementSibling?.textContent : undefined;
+  const hrManagerTitle = posting.provider === 'HR Manager'
+    ? /^Talentech\s+-\s+(.+?)\s+-\s+Application Form$/i.exec(document.title)?.[1]
+    : undefined;
+  const title = label(data?.title) ?? label(hrManagerTitle) ?? label(pinpoint?.[1]) ?? (heading && !/^(?:apply|apply now|careers|job application|single position)$/i.test(heading)
     ? heading.replace(/^apply(?:\s+(?:for|to)\s+|:\s*)/i, '') : undefined);
+  const smartPrefix = title ? title + ' - ' : '';
+  const smartPageTitle = document.title.replace(/^Easy apply - /i, '');
+  const smartCompany = posting.provider === 'SmartRecruiters' && smartPrefix && smartPageTitle.startsWith(smartPrefix)
+    ? label(smartPageTitle.slice(smartPrefix.length)) : undefined;
   const siteName = document.querySelector('meta[property="og:site_name"]')?.getAttribute('content');
-  return { title, employer: label(data?.hiringOrganization?.name) ?? label(siteName), location: places.length ? places.join(' / ') : undefined };
+  return { title, employer: label(data?.hiringOrganization?.name) ?? label(pinpoint?.[2]) ?? label(pinpointEmployer) ?? smartCompany ?? label(siteName),
+    location: places.length ? places.join(' / ') : label(pinpointLocation) ?? label(smartLocation) };
 }

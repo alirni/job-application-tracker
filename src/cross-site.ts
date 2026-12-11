@@ -1,23 +1,26 @@
 export const crossSiteAccess: chrome.permissions.Permissions = { origins: ['https://*/*'], permissions: ['scripting'] };
 const scriptId = 'cross-site-application-capture';
-
-export async function crossSiteEnabled(): Promise<boolean> {
-  if (!chrome.scripting || !chrome.permissions) return false;
-  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [scriptId] });
-  return registered.length > 0 && await chrome.permissions.contains(crossSiteAccess);
-}
+const matches = ['https://*/*/job/*', 'https://*/*/jobs/*', 'https://*/*/positions/*', 'https://*/*/openings/*',
+  'https://*/job/*', 'https://*/jobs/*', 'https://*/positions/*', 'https://*/openings/*',
+  'https://*/careers/*', 'https://*/*/careers/*', 'https://*/vacancies/*', 'https://*/*/vacancies/*',
+  'https://jobs.smartrecruiters.com/oneclick-ui/company/*', 'https://*.pinpointhq.com/*/postings/*',
+  'https://*.pinpointhq.com/postings/*', 'https://candidate.hr-manager.net/ApplicationForm/SinglePageApplicationForm.aspx*'];
 
 let pendingRegistration: Promise<boolean> | undefined;
 
 export function ensureCrossSiteRegistration(): Promise<boolean> {
   pendingRegistration ??= (async () => {
     if (!chrome.scripting || !chrome.permissions || !await chrome.permissions.contains(crossSiteAccess)) return false;
-    if (await crossSiteEnabled()) return true;
+    const [registered] = await chrome.scripting.getRegisteredContentScripts({ ids: [scriptId] });
+    if (registered) {
+      if (registered.matches?.length !== matches.length || !matches.every(pattern => registered.matches?.includes(pattern))) {
+        await chrome.scripting.updateContentScripts([{ id: scriptId, matches, js: ['content.js'] }]);
+      }
+      return true;
+    }
     await chrome.scripting.registerContentScripts([{
       id: scriptId,
-      matches: ['https://*/*/job/*', 'https://*/*/jobs/*', 'https://*/*/positions/*', 'https://*/*/openings/*',
-        'https://*/job/*', 'https://*/jobs/*', 'https://*/positions/*', 'https://*/openings/*',
-        'https://*/careers/*', 'https://*/*/careers/*', 'https://*/vacancies/*', 'https://*/*/vacancies/*'],
+      matches,
       excludeMatches: [
         'https://*.linkedin.com/*', 'https://*.greenhouse.io/*', 'https://jobs.ashbyhq.com/*',
         'https://jobs.lever.co/*', 'https://jobs.eu.lever.co/*',

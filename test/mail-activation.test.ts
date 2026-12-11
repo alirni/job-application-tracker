@@ -8,7 +8,7 @@ import type { Application } from '../src/model.ts';
 const optionsUrl = 'chrome-extension://synthetic/options.html';
 const id = 'synthetic';
 
-async function background(apiAvailable: boolean, siteAccess = false) {
+async function background(apiAvailable: boolean, siteAccess = false, initialApps: Record<string, Application> = {}) {
   let listener: (message: object, sender: object, reply: (result: Reply) => void) => void = () => {
     throw new Error('Background listener did not register.');
   };
@@ -22,9 +22,9 @@ async function background(apiAvailable: boolean, siteAccess = false) {
   }
   const hostCalls: string[] = [];
   const badgeTexts = new Map<number | undefined, string>();
-  const scripts = new Set<string>();
+  const scripts = new Map<string, { id: string; matches: string[] }>();
   const schedule = new Set<string>();
-  let store: Record<string, unknown> = {};
+  let store: Record<string, unknown> = { tracker: { state: { applications: initialApps, pending: {} }, settings: {} } };
   const session: Record<string, unknown> = {};
   const chrome = {
     runtime: {
@@ -46,8 +46,9 @@ async function background(apiAvailable: boolean, siteAccess = false) {
       remove: async () => { siteAccess = false; return true; },
     },
     scripting: {
-      getRegisteredContentScripts: async () => [...scripts].map(id => ({ id })),
-      registerContentScripts: async (items: { id: string }[]) => { for (const { id } of items) scripts.add(id); },
+      getRegisteredContentScripts: async () => [...scripts.values()],
+      registerContentScripts: async (items: { id: string; matches: string[] }[]) => { for (const item of items) scripts.set(item.id, item); },
+      updateContentScripts: async (items: { id: string; matches: string[] }[]) => { for (const item of items) scripts.set(item.id, item); },
       unregisterContentScripts: async () => { scripts.clear(); },
     },
     tabs: { onRemoved: { addListener() {} } },
@@ -64,16 +65,16 @@ async function background(apiAvailable: boolean, siteAccess = false) {
         set: async (value: Record<string, unknown>) => { store = structuredClone(value); },
       },
       session: {
-        get: async (key: string) => ({ [key]: structuredClone(session[key]) }),
+        get: async (keys: string | string[]) => Object.fromEntries([keys].flat().map(key => [key, structuredClone(session[key])])),
         set: async (value: Record<string, unknown>) => { Object.assign(session, structuredClone(value)); },
-        remove: async (key: string) => { delete session[key]; },
+        remove: async (keys: string | string[]) => { for (const key of [keys].flat()) delete session[key]; },
       },
     },
   };
   const bundle = await build({ entryPoints: ['src/background.ts'], bundle: true, write: false, format: 'iife' });
   runInNewContext(bundle.outputFiles[0].text, { chrome, crypto, URL });
-  const send = (message: object, url = optionsUrl + '#email', tab = 1) => new Promise<Reply>(
-    resolve => listener(message, { id, url, tab: { id: tab }, frameId: 0 }, resolve),
+  const send = (message: object, url = optionsUrl + '#email', tab = 1, documentId = 'document') => new Promise<Reply>(
+    resolve => listener(structuredClone(message), { id, url, tab: { id: tab }, frameId: 0, documentId }, resolve),
   );
   return { badgeTexts, hostCalls, schedule, send };
 }
@@ -159,4 +160,95 @@ test('carries posting details to their form in the same tab and never attaches t
   assert.equal((await worker.send({ type: 'submit', capture: { location: 'Cluj-Napoca', postingSupport: null } }, listing + '/apply')).accepted, true);
   assert.equal((await readPosting(listing))?.postingSupport, null);
   assert.equal((await readPosting(listing))?.location, 'Cluj-Napoca');
+});
+
+test('uses only the matching Pinpoint listing to fill in an application opened in a new tab', async () => {
+  const worker = await background(false, true);
+  const listing = 'https://example.pinpointhq.com/en/postings/00000000-1234-5678-9876-000000000001';
+  const other = 'https://example.pinpointhq.com/en/postings/00000000-1234-5678-9876-000000000002';
+  const details = { employer: 'Example', title: 'Frontend Engineer', location: 'Portugal' };
+  assert.equal((await worker.send({ type: 'posting-details', details }, listing, 1)).accepted, true);
+  assert.equal((await worker.send({ type: 'submit', capture: {} }, other + '/applications/new', 2)).accepted, true);
+  assert.equal((await worker.send({ type: 'submit', capture: {} }, listing + '/applications/new', 3)).accepted, true);
+  const apps = Object.values((await worker.send({ type: 'read' })).applications ?? {});
+  assert.equal(apps.find(app => app.posting.url === other)?.capture.location, undefined);
+  assert.equal(apps.find(app => app.posting.url === listing)?.capture.location, 'Portugal');
+});
+
+test('adds the exact public listing and location to an email-only SmartRecruiters row', async () => {
+  const key = 'email/' + 'a'.repeat(64);
+  const app: Application = {
+    id: 'existing-row',
+    posting: { key, url: '', provider: 'SmartRecruiters', board: 'Unknown', jobId: '' },
+    capture: { employer: 'Example', title: 'Senior Software Engineer, Web Platform' },
+    captureOrigin: 'Email',
+    attemptedAt: '2026-12-09T12:09:00.000Z',
+    events: [{
+      id: 'mail:receipt', type: 'Submission Confirmed', source: 'Email', evidence: 'Receipt',
+      occurredAt: '2026-12-09T12:09:00.000Z', recordedAt: '2026-12-09T12:11:00.000Z',
+    }],
+  };
+  const worker = await background(false, true, { [key]: app });
+  const listing = 'https://jobs.smartrecruiters.com/oneclick-ui/company/Example/publication/00000000-1234-5678-9876-000000000001';
+  const details = { ...app.capture, title: 'Senior Software Engineer - Web Platform', location: 'Oslo, Norway' };
+  assert.equal((await worker.send({ type: 'posting-details', details }, listing)).accepted, true);
+  const rows = Object.values((await worker.send({ type: 'read' })).applications ?? {});
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, app.id);
+  assert.equal(rows[0].posting.url, listing);
+  assert.equal(rows[0].capture.location, 'Oslo, Norway');
+  assert.equal(rows[0].events?.[0].occurredAt, app.events?.[0].occurredAt);
+});
+
+test('shows the ready badge on the HR Manager application after cross-site tracking is enabled', async () => {
+  const worker = await background(true, true);
+  const form = 'https://candidate.hr-manager.net/ApplicationForm/SinglePageApplicationForm.aspx?cid=1234&ProjectId=123456';
+  assert.equal((await worker.send({ type: 'tracking-ready', ready: true }, form, 10)).accepted, true);
+  assert.equal(worker.badgeTexts.get(10), '✓');
+});
+
+test('keeps an exact CV digest through an HR Manager upload and a full form navigation', async () => {
+  const worker = await background(true, true);
+  const root = 'https://candidate.hr-manager.net/ApplicationForm/SinglePageApplicationForm.aspx?cid=1234&ProjectId=';
+  const job = root + '123456';
+  const alternate = root + '345678';
+  const filename = 'Frontend Engineer.pdf';
+  const hashA = 'a'.repeat(64);
+  const hashB = 'b'.repeat(64);
+  const selected = (id: string) => ({ type: 'resume-upload', selection: { filename, id } });
+  const digest = (selectionId: string, sha256: string) => ({ type: 'resume-digest', filename, selectionId, sha256 });
+  const submit = { type: 'submit', capture: { resume: { filename } } };
+  assert.equal((await worker.send(selected('older'), job, 7, 'upload')).accepted, true);
+  assert.equal((await worker.send(digest('older', hashA), job, 7, 'upload')).accepted, true);
+  assert.equal((await worker.send(submit, job, 7, 'after-first-upload')).accepted, true);
+  const apps = async () => Object.values((await worker.send({ type: 'read' })).applications ?? {});
+  assert.equal((await apps()).find(app => app.posting.url === job)?.capture.resume?.sha256, hashA);
+  assert.equal((await worker.send(submit, alternate, 7, 'other-project')).accepted, true);
+  assert.equal((await worker.send(submit, job, 8, 'other-tab')).accepted, true);
+  assert.equal((await apps()).find(app => app.posting.url === job)?.capture.resume?.sha256, undefined);
+  assert.equal((await worker.send(selected('current'), job, 7, 'upload')).accepted, true);
+  assert.equal((await worker.send(digest('older', hashA), job, 7, 'upload')).accepted, false);
+  assert.equal((await worker.send(submit, job, 7, 'after-upload')).accepted, true);
+  assert.equal((await apps()).find(app => app.posting.url === job)?.capture.resume?.sha256, undefined);
+  assert.equal((await worker.send(digest('current', hashB), job, 7, 'upload')).accepted, true);
+  assert.equal((await apps()).find(app => app.posting.url === job)?.capture.resume?.sha256, hashB);
+  assert.equal((await apps()).find(app => app.posting.url === alternate)?.capture.resume?.sha256, undefined);
+  assert.equal((await worker.send({ type: 'resume-upload' }, job, 7, 'after-upload')).accepted, true);
+  assert.equal((await worker.send(submit, job, 7, 'after-removal')).accepted, true);
+  assert.equal((await apps()).find(app => app.posting.url === job)?.capture.resume?.sha256, undefined);
+});
+
+test('reports the exact registered résumé before submit and stores that same fingerprint', async () => {
+  const worker = await background(false);
+  const job = 'https://jobs.ashbyhq.com/example/00000000-1234-5678-9876-000000000001/application';
+  const file = { filename: 'Resume.pdf', sha256: 'a'.repeat(64) };
+  const observation = { type: 'tracking-ready', ready: true, resume: file };
+  assert.equal((await worker.send(observation, job, 12)).accepted, true);
+  assert.equal(worker.badgeTexts.get(12), 'CV?');
+  assert.equal((await worker.send({ type: 'register-resume', sha256: file.sha256, version: '8.3' })).ok, true);
+  await worker.send(observation, job, 12);
+  assert.equal(worker.badgeTexts.get(12), '8.3');
+  await worker.send({ type: 'submit', capture: { resume: file } }, job, 12);
+  const [app] = Object.values((await worker.send({ type: 'read' })).applications ?? {});
+  assert.equal(app.capture.resume?.sha256, file.sha256);
 });

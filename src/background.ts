@@ -2,14 +2,26 @@ import { BACKUP_LIMIT, mergeBackup, parseBackup } from './backup.ts';
 import type { TrackerData } from './backup.ts';
 import { applicationPage, captureUrl, postingAt, providerAt } from './model.ts';
 import { disableCrossSiteTracking, ensureCrossSiteRegistration } from './cross-site.ts';
-import { applyMail, cleanDelivery, emailOutcomeTypes, ingestMail, MAIL_ALARM, MAIL_BATCH, MAIL_HOST, mailState, recordManualSubmission, recoverApplication } from './mail.ts';
+import { applyMail, cleanDelivery, emailOutcomeTypes, ingestMail, MAIL_ALARM, MAIL_BATCH, MAIL_HOST, mailState, recordManualSubmission, recoverApplication, words } from './mail.ts';
 import type { MailDelivery } from './mail.ts';
 import type { CaptureMessage, PostingDetails } from './model.ts';
-import { addEvent, applyCapture, cleanEvent, cleanMetadata, cleanPostingSupport, cleanText, emptyState } from './state.ts';
+import { addEvent, applyCapture, cleanCapture, cleanEvent, cleanMetadata, cleanPostingSupport, cleanText, emptyState, resolveResumeVersion } from './state.ts';
 
 const STORAGE_KEY = 'tracker';
 const POSTING_DETAILS_MAX_AGE = 30 * 60 * 1000;
+const resumeSessionKey = (tab: number) => `resume-selection:${tab}`;
+const maxResumeAge = 2 * 60 * 60 * 1000;
+interface ResumeSelection {
+  key: string;
+  documentId?: string;
+  id: string;
+  filename: string;
+  seenAt: number;
+  sha256?: string;
+}
+
 const postingSessionKey = (tab: number) => `posting-details:${tab}`;
+const pinpointListingsKey = 'pinpoint-listing-details';
 interface SessionPostingDetails {
   key: string;
   seenAt: number;
@@ -40,13 +52,12 @@ chrome.action.onClicked.addListener(() => { void chrome.runtime.openOptionsPage(
 type BadgeState = 'ready' | 'fallback' | 'offline';
 let fallbackBadge: Exclude<BadgeState, 'ready'> = 'fallback';
 const badges: Record<BadgeState, { color: string; text: string; title: string }> = {
-  ready: { color: '#147246', text: '✓', title: 'Application form detected on this tab. Submit as usual.' },
+  ready: { color: '#147246', text: '✓', title: 'Application form detected. No résumé verified yet.' },
   fallback: { color: '#ad5000', text: '!', title: 'No application form detected on this tab. Use email or record a submission in the tracker.' },
   offline: { color: '#a62323', text: '×', title: 'No application form detected on this tab and email import is unavailable. Open the tracker to check or record a submission.' },
 };
 
-async function setTrackingBadge(state: BadgeState, tabId?: number) {
-  const badge = badges[state];
+async function setTrackingBadge(state: BadgeState, tabId?: number, badge = badges[state]) {
   await Promise.all([
     chrome.action.setBadgeText?.({ tabId, text: badge.text }),
     chrome.action.setBadgeBackgroundColor?.({ tabId, color: badge.color }),
@@ -55,23 +66,25 @@ async function setTrackingBadge(state: BadgeState, tabId?: number) {
 }
 
 async function updateFallbackTab(tabId: number) {
-  if (await chrome.action.getBadgeText?.({ tabId }) !== badges.ready.text) await setTrackingBadge(fallbackBadge, tabId);
+  const text = await chrome.action.getBadgeText?.({ tabId });
+  if (!text || text === badges.fallback.text || text === badges.offline.text) await setTrackingBadge(fallbackBadge, tabId);
 }
 
-async function setFallbackBadge(state: typeof fallbackBadge) {
-  fallbackBadge = state;
-  await setTrackingBadge(state);
-  const tabs = await chrome.tabs.query?.({ active: true }) ?? [];
-  await Promise.all(tabs.flatMap(({ id }) => id === undefined ? [] : [updateFallbackTab(id)]));
+function setFallbackBadge(state: typeof fallbackBadge) {
+  return serial(async () => {
+    fallbackBadge = state;
+    await setTrackingBadge(state);
+    const tabs = await chrome.tabs.query?.({ active: true }) ?? [];
+    await Promise.all(tabs.flatMap(({ id }) => id === undefined ? [] : [updateFallbackTab(id)]));
+  });
 }
 chrome.tabs.onUpdated?.addListener((tabId, change) => {
-  if (change.status === 'loading') void setTrackingBadge(fallbackBadge, tabId).catch(() => undefined);
+  if (change.status === 'loading') void serial(() => setTrackingBadge(fallbackBadge, tabId)).catch(() => undefined);
 });
-chrome.tabs.onActivated?.addListener(({ tabId }) => { void updateFallbackTab(tabId).catch(() => undefined); });
-void setTrackingBadge('fallback').catch(() => undefined);
+chrome.tabs.onActivated?.addListener(({ tabId }) => { void serial(() => updateFallbackTab(tabId)).catch(() => undefined); });
 chrome.tabs.onRemoved.addListener(tabId => {
   void serial(async () => {
-    await chrome.storage.session.remove(postingSessionKey(tabId));
+    await chrome.storage.session.remove([postingSessionKey(tabId), resumeSessionKey(tabId)]);
     const data = await readLocal();
     if (!data.state.pending[tabId]) return;
     delete data.state.pending[tabId];
@@ -171,6 +184,8 @@ async function restartMail() {
 chrome.runtime.onStartup.addListener(() => { void restartMail().catch(() => undefined); });
 void restartMail().catch(() => undefined);
 void ensureCrossSiteRegistration().catch(() => undefined);
+chrome.runtime.onInstalled?.addListener(() => { void ensureCrossSiteRegistration().catch(() => undefined); });
+
 
 type PageMessage = { type: 'read' }
   | { type: 'cross-site-status' }
@@ -328,11 +343,6 @@ chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sen
     }
     const capture = message as CaptureMessage;
     const sessionKey = postingSessionKey(tab);
-    if (capture.type === 'tracking-ready') {
-      if (capture.ready === true && applicationPage(url)) await setTrackingBadge('ready', tab);
-      else await setTrackingBadge(fallbackBadge, tab);
-      return true;
-    }
     if (capture.type === 'posting-details') {
       const posting = postingAt(url);
       const employer = cleanText(capture.details?.employer, 180);
@@ -343,12 +353,47 @@ chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sen
         || (!employer && !title && !location && postingSupport === undefined)) return false;
       const cached: SessionPostingDetails = { key: posting.key, seenAt: now, details: { employer, title, location, postingSupport } };
       await chrome.storage.session.set({ [sessionKey]: cached });
+      if (posting.provider === 'Pinpoint') {
+        const listings = (await chrome.storage.session.get(pinpointListingsKey))[pinpointListingsKey] as SessionPostingDetails[] | undefined;
+        await chrome.storage.session.set({ [pinpointListingsKey]: [cached, ...(listings ?? [])
+          .filter(listing => listing.key !== posting.key && now - listing.seenAt <= POSTING_DETAILS_MAX_AGE)].slice(0, 20) });
+      }
+      if (posting.provider === 'Pinpoint' || posting.provider === 'SmartRecruiters') {
+        const data = await readLocal();
+        let app = data.state.applications[posting.key];
+        if (!app && posting.provider === 'SmartRecruiters' && employer && title && location) {
+          const candidates = Object.values(data.state.applications).filter(candidate =>
+            candidate.captureOrigin === 'Email' && candidate.posting.provider === posting.provider
+            && !candidate.posting.url && candidate.capture.employer && words(candidate.capture.employer) === words(employer)
+            && candidate.capture.title && words(candidate.capture.title) === words(title),
+          );
+          if (candidates.length === 1) {
+            [app] = candidates;
+            delete data.state.applications[app.posting.key];
+            app.posting = posting;
+            data.state.applications[posting.key] = app;
+            app.capture.location ||= location;
+            await saveLocal(data);
+            return true;
+          }
+        }
+        if (app && ((employer && !app.capture.employer) || (title && !app.capture.title) || (location && !app.capture.location))) {
+          app.capture.employer ||= employer;
+          app.capture.title ||= title;
+          app.capture.location ||= location;
+          await saveLocal(data);
+        }
+      }
       return true;
     }
     if (capture.type === 'submit' && capture.capture
       && (!capture.capture.location || !capture.capture.title || !capture.capture.employer || capture.capture.postingSupport === undefined)) {
       const posting = applicationPage(url);
-      const cached = (await chrome.storage.session.get(sessionKey))[sessionKey] as SessionPostingDetails | undefined;
+      const keys = posting?.provider === 'Pinpoint' ? [sessionKey, pinpointListingsKey] : [sessionKey];
+      const stored = await chrome.storage.session.get(keys);
+      const sameTab = stored[sessionKey] as SessionPostingDetails | undefined;
+      const listings = stored[pinpointListingsKey] as SessionPostingDetails[] | undefined;
+      const cached = sameTab?.key === posting?.key ? sameTab : listings?.find(listing => listing.key === posting?.key);
       if (cached && posting?.key === cached.key && now - cached.seenAt <= POSTING_DETAILS_MAX_AGE) {
         capture.capture.employer ||= cached.details.employer;
         capture.capture.title ||= cached.details.title;
@@ -356,10 +401,79 @@ chrome.runtime.onMessage.addListener((message: CaptureMessage | PageMessage, sen
         if (capture.capture.postingSupport === undefined) capture.capture.postingSupport = cached.details.postingSupport;
       }
     }
+    const posting = applicationPage(url);
+    const selectionKey = resumeSessionKey(tab);
+    let storedSelection: ResumeSelection | undefined;
+    if (posting && (capture.type === 'resume-upload' || capture.type === 'resume-digest'
+      || (capture.type === 'submit' && capture.capture?.resume) || (capture.type === 'tracking-ready' && capture.resume))) {
+      const value = (await chrome.storage.session.get(selectionKey))[selectionKey] as ResumeSelection | undefined;
+      if (value?.key === posting.key && now - value.seenAt <= maxResumeAge) storedSelection = value;
+    }
+    if (capture.type === 'resume-upload') {
+      if (posting?.provider !== 'HR Manager') return false;
+      const id = cleanText(capture.selection?.id, 80);
+      const filename = cleanText(capture.selection?.filename, 255);
+      if (id && filename) {
+        const selection: ResumeSelection = { key: posting.key, documentId: context.documentId, id, filename, seenAt: now };
+        await chrome.storage.session.set({ [selectionKey]: selection });
+      } else if (storedSelection) await chrome.storage.session.remove(selectionKey);
+      return true;
+    }
+
+    const attached = capture.type === 'submit' ? capture.capture?.resume
+      : capture.type === 'tracking-ready' ? capture.resume : undefined;
+    if ((capture.type === 'submit' || capture.type === 'tracking-ready') && attached && storedSelection
+      && storedSelection.filename === cleanText(attached.filename, 255)) {
+      const matches = posting?.provider === 'HR Manager'
+        || (capture.selectionId === storedSelection.id && context.documentId === storedSelection.documentId);
+      if (matches) {
+        capture.selectionId = storedSelection.id;
+        attached.sha256 ??= storedSelection.sha256;
+      }
+    }
+
+    if (capture.type === 'tracking-ready') {
+      if (!posting || capture.ready !== true) {
+        await setTrackingBadge(fallbackBadge, tab);
+      } else if (!attached) {
+        await setTrackingBadge('ready', tab);
+      } else {
+        const resume = cleanCapture({ resume: attached });
+        const version = resolveResumeVersion(resume, (await readLocal()).settings);
+        const validLabel = version && /^[a-z0-9.]{1,4}$/i.test(version) ? version : 'CV✓';
+        await setTrackingBadge('ready', tab, version ? {
+          ...badges.ready, text: validLabel, title: `Résumé version ${version} verified for this application.`,
+        } : {
+          color: badges.fallback.color, text: 'CV?', title: resume.resume?.sha256
+            ? 'Résumé fingerprint detected. Register this file to assign a version.'
+            : 'Résumé attachment detected. Its fingerprint could not be verified.',
+        });
+      }
+      return true;
+    }
+
     const data = await readLocal();
-    const accepted = applyCapture(data.state, capture, context, now);
+    let digestStored = false;
+    let captureContext = context;
+    if (capture.type === 'resume-digest' && posting && /^[a-f0-9]{64}$/.test(capture.sha256)) {
+      const id = cleanText(capture.selectionId, 80);
+      const filename = cleanText(capture.filename, 255);
+      const isUpload = posting.provider === 'HR Manager';
+      const matches = storedSelection?.id === id && storedSelection?.filename === filename
+        && storedSelection?.documentId === context.documentId;
+      if (id && filename && (!isUpload || matches)) {
+        const selection: ResumeSelection = { key: posting.key, documentId: context.documentId, id, filename, seenAt: now, sha256: capture.sha256 };
+        await chrome.storage.session.set({ [selectionKey]: selection });
+        digestStored = true;
+        const attempt = data.state.pending[tab];
+        if (isUpload && attempt?.key === posting.key && attempt.selectionId === id) {
+          captureContext = { ...context, documentId: attempt.documentId };
+        }
+      }
+    }
+    const accepted = applyCapture(data.state, capture, captureContext, now);
     if (accepted) await saveLocal(data);
-    return accepted;
+    return accepted || digestStored;
   }).then(accepted => reply({ accepted }), () => reply({ accepted: false }));
   return true;
 });

@@ -1,5 +1,5 @@
 export type HostedProvider = 'Greenhouse' | 'Ashby' | 'Lever';
-export type Provider = HostedProvider | 'HiBob' | 'LinkedIn' | 'Unknown';
+export type Provider = HostedProvider | 'HR Manager' | 'SmartRecruiters' | 'Pinpoint' | 'HiBob' | 'LinkedIn' | 'Unknown';
 
 const providers: Readonly<Record<string, HostedProvider>> = {
   'job-boards.greenhouse.io': 'Greenhouse',
@@ -36,10 +36,40 @@ export function hasExternalPostingId(value: string): boolean {
   return /\d{4,}$|^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 }
 
+function externalPosting(url: URL, path: string, jobId: string, provider: Provider = 'Unknown', board = url.hostname): Posting {
+  return { key: 'external:' + url.hostname + path, board, jobId, url: url.origin + path, provider };
+}
+
 export function externalPostingAt(url: URL): Posting | undefined {
   if (url.protocol !== 'https:' || url.username || url.password || url.port
     || /(?:^|\.)linkedin\.com$/i.test(url.hostname)) return;
   const path = url.pathname.replace(/\/$/, '');
+  if (url.hostname === 'candidate.hr-manager.net'
+    && path.toLowerCase() === '/applicationform/singlepageapplicationform.aspx') {
+    const params = new Map<string, string>();
+    for (const [key, value] of url.searchParams) {
+      const name = key.toLowerCase();
+      if (!['cid', 'projectid', 'departmentid', 'mediaid'].includes(name)) continue;
+      if (params.has(name) || !/^\d{1,12}$/.test(value)) return;
+      params.set(name, value);
+    }
+    const customer = params.get('cid');
+    const project = params.get('projectid');
+    if (!customer || !project) return;
+    const publicLink = new URL('/ApplicationForm/SinglePageApplicationForm.aspx', url.origin);
+    for (const name of ['cid', 'departmentId', 'ProjectId', 'MediaId']) {
+      const value = params.get(name.toLowerCase());
+      if (value) publicLink.searchParams.set(name, value);
+    }
+    return { key: `external:hr-manager/${customer}/${project}`, board: 'HR Manager',
+      jobId: project, url: publicLink.href, provider: 'HR Manager' };
+  }
+  const smart = url.hostname === 'jobs.smartrecruiters.com'
+    && /^\/oneclick-ui\/company\/([a-z0-9_-]+)\/publication\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:\/(?:confirmation|thank-you|thanks))?$/i.exec(path);
+  if (smart) return externalPosting(url, '/oneclick-ui/company/' + smart[1] + '/publication/' + smart[2], smart[2], 'SmartRecruiters', smart[1]);
+  const pinpoint = /^[a-z0-9-]+\.pinpointhq\.com$/i.test(url.hostname)
+    && /^(\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?postings\/)([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:\/applications(?:\/(?:new|confirmation|thank-you|thanks))?)?$/i.exec(path);
+  if (pinpoint) return externalPosting(url, pinpoint[1] + pinpoint[2], pinpoint[2], 'Pinpoint');
   const pid = /^\/careers\/(?:apply|job)$/i.test(path) ? url.searchParams.get('pid') : null;
   const route = /^(\/(?:[a-z0-9_-]+\/){0,5}(?:jobs?|careers|positions?|openings|vacancies)\/)([a-z0-9][\w-]{3,149})(?:\/(?:apply|application|confirmation|thank-you|thanks))?$/i.exec(path);
   const canonicalPid = pid && /^\d{6,25}$/.test(pid) ? pid : undefined;
@@ -48,10 +78,7 @@ export function externalPostingAt(url: URL): Posting | undefined {
     && !/^(?:job-search|search-jobs|open-positions|view-jobs|all-jobs|current-openings|early-careers|privacy-policy|thank-you|sign-in|application-form|talent-community)$/i.test(jobId);
   if (!jobId || (!postingSlug && !hasExternalPostingId(jobId))) return;
   const publicPath = canonicalPid ? '/careers/job/' + jobId : route![1] + jobId;
-  return {
-    key: 'external:' + url.hostname + publicPath, board: url.hostname,
-    jobId, url: url.origin + publicPath, provider: 'Unknown',
-  };
+  return externalPosting(url, publicPath, jobId);
 }
 
 export function captureUrl(value: string): URL | undefined {
@@ -101,6 +128,9 @@ export function applicationPage(url: URL): Posting | undefined {
     case 'Greenhouse': return [base, base + '/apply', base + '/application'].includes(path) ? posting : undefined;
     case 'Ashby': return path === base + '/application' ? posting : undefined;
     case 'Lever': return path === base + '/apply' ? posting : undefined;
+    case 'Pinpoint': return path === base + '/applications/new' ? posting : undefined;
+    case 'SmartRecruiters':
+    case 'HR Manager': return path === base ? posting : undefined;
     case 'Unknown': return /\/(?:confirmation|thank-you|thanks)$/i.test(path) ? undefined : posting;
   }
 }
@@ -140,9 +170,10 @@ export type PostingDetails = Pick<Capture, 'employer' | 'title' | 'location' | '
 
 export type CaptureMessage =
   | { type: 'submit'; capture: Capture; selectionId?: string }
+  | { type: 'resume-upload'; selection?: { filename: string; id: string } }
   | { type: 'resume-digest'; filename: string; selectionId: string; sha256: string }
   | { type: 'posting-details'; details: PostingDetails }
-  | { type: 'tracking-ready'; ready: boolean }
+  | { type: 'tracking-ready'; ready: boolean; resume?: Resume; selectionId?: string }
   | { type: 'receipt'; evidence: string; referrer?: string };
 
 export interface Application {
@@ -211,9 +242,11 @@ export function matchesReceipt(
     const previousPage = referrer && supportedUrl(referrer);
     return Boolean(previousPage && previousPage.origin === url.origin && applicationPage(previousPage)?.key === posting.key);
   }
-  if (provider === 'Unknown') {
+  if (app.posting.key.startsWith('external:')) {
     if (posting?.key !== app.posting.key) return false;
     if (documentId && documentId === pending.documentId) return true;
+    if (provider === 'Pinpoint' && !referrer && /\/applications\/thanks\/?$/i.test(url.pathname)
+      && url.searchParams.get('token')) return true;
     const previousPage = referrer && captureUrl(referrer);
     return Boolean(previousPage && /\/(?:confirmation|thank-you|thanks)\/?$/i.test(url.pathname)
       && applicationPage(previousPage)?.key === app.posting.key);
